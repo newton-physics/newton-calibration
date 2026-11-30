@@ -75,6 +75,7 @@ jobs:
         run: |
           uv run --no-sync newton-calibration demo --case sliding --optimizer grid --workspace "$RUNNER_TEMP/sliding"
           uv run --no-sync newton-calibration demo --case oscillator --optimizer cma_es --workspace "$RUNNER_TEMP/oscillator"
+          uv run --no-sync newton-calibration demo --case oscillator --optimizer lm --workspace "$RUNNER_TEMP/oscillator-lm"
       - name: Build package and check installed wheel
         run: |
           uv run --no-sync -m build

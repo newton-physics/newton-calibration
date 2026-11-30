@@ -23,7 +23,7 @@ class TestPublicAPI(TempPathTestCase):
             "decision": ("Decision",),
             "evaluator": ("Evaluator",),
             "evidence": ("Evidence", "Experiment"),
-            "optimizer": ("CMAES", "GridSearch", "Optimizer"),
+            "optimizer": ("CMAES", "GridSearch", "LevenbergMarquardt", "Optimizer"),
             "parameters": ("Parameter", "Parameters"),
             "play": ("Play",),
             "rollout": ("Rollout",),
