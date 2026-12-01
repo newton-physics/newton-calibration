@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Newton Calibration user guide
 
-[Home](../README.md) · [Skills](codex-skills.md) · [Real cable example](../examples/cable_calibration/README.md)
+[Home](../README.md) · [Skills](codex-skills.md) · [Real cable example](../examples/cable_3d/README.md)
 
 Start with the Newton XPBD example to run a calibration, inspect its outputs, and assemble all ten members. [Quick start](quickstart.md)
 
@@ -30,9 +30,10 @@ Run these commands from the repository root. On Windows, activate `.venv\Scripts
 | cma | CMA-ES optimizer |
 | gl | Pyglet playback of saved traces |
 | dev | Ruff, pre-commit and package build tools |
-| cable | SciPy for the optional real-cable simulator adapters; Newton is installed separately |
+| cable | SciPy for the real-cable example |
+| rod | JAX on the CPU (Python 3.12 or later) for the cable example's float64 reference rods; includes `cable` |
 
-The examples under `examples/` are repository examples, not part of the installed core API. Run them from a checkout. The generic demos and archive verification run on the CPU. The real cable calibration uses Newton VBD with Warp CUDA for physics and NumPy on the CPU for scoring. Install the pinned Newton checkout (plus the SLS patch for stage C) using the [cable environment instructions](../examples/cable_calibration/README.md#5-construct-or-rerun-a-stage-with-newton). The cable extra alone does not install this solver. The recorded environment is documented there separately from the generic package requirements.
+The examples under `examples/` are repository examples, not part of the installed core API. Run them from a checkout. The generic demos run on the CPU. The real cable calibration fits on float64 reference rods written in JAX, on the CPU, and needs the `rod` extra; its archive check and replay also run on the CPU. Its Newton `SolverVBD` deployment check needs the `newton` extra and a CUDA device. See the [cable case study](../examples/cable_3d/README.md) for commands, run times and the recorded environment.
 
 ## 2. Run a complete synthetic calibration
 
@@ -94,7 +95,7 @@ Use a fresh instance for each run. Do not call `prepare()` followed by `run()` o
 
 ## 4. Assemble your own case
 
-The Newton XPBD example shows the full construction of an asset, environment, evidence, and calibration members through the public API. The cable factory assembles real observations and custom solver members. [Full assembly example](quickstart.md#assemble-the-calibration-yourself) · [Cable factory](../examples/cable_calibration/run.py)
+The Newton XPBD example shows the full construction of an asset, environment, evidence, and calibration members through the public API. The cable factories assemble real observations, a custom optimizer and custom validators. [Full assembly example](quickstart.md#assemble-the-calibration-yourself) · [Cable factory](../examples/cable_3d/run.py)
 
 1. **Evidence:** create Experiment objects with reference `[T,D]`, times `[T]`, broadcastable positive scales, a Boolean `[T,D]` mask, weights and acquisition-group IDs. Separate training and validation acquisition groups. Slicing one recording does not create an independent experiment.
 2. **Parameters:** define units, bounds, baselines and linear/log transforms. The asset baseline must match exactly. Define only the parameters you are actually fitting.
@@ -160,7 +161,7 @@ The evaluator also supports probability-distribution cross-entropy; its attainab
 
 Failed/missing simulations do not receive zero loss. Candidates outside the original physical bounds are invalid rather than clipped. Optimizer feedback uses feasibility penalties; original scores remain stored.
 
-The cable case demonstrates why average coordinate error can pass while distal oscillations remain wrong. It also shows why changing the loss requires an explicitly named comparison protocol.
+The cable case demonstrates why a position-error gate can pass while the decay of an oscillation remains wrong: its release stage passes every take while the model damps the 0.30 m swing at half the measured rate.
 
 ## 6. Budgets and acceptance
 
@@ -221,18 +222,19 @@ These CLI commands run a new demo, then display saved comparison traces. Playbac
 | Numerical qualification fails | Timestep, iterations, initialization, solver frame and refinement protocol |
 | Rank deficient | Excitation/observations and parameter coupling; do not silently add more parameters |
 | Low training loss but no release | Training retest, validation, numerical checks and remaining budget |
-| Cable source mismatch | Use the specified Newton checkout/patch and a fresh Python process |
-| Archive verification succeeds | Only confirms saved traces and scores agree; it is not a new calibration |
+| Cable identity mismatch in `verify` | The bundled data, configurations or stage factories changed; the archived runs no longer describe them |
+| Archive verification succeeds | Only confirms the bundled data, saved predictions and recorded outcomes agree; it is not a new calibration or validation |
 
 ## 10. Checks
 
 ```bash
 python -m newton_calibration.tests
-python -m examples.cable_calibration.verify
-ruff check newton_calibration examples/cable_calibration/run.py examples/cable_calibration/verify.py
+python -m examples.cable_3d.verify
+python -m examples.cable_3d.replay
+ruff check newton_calibration examples
 ```
 
-The frozen cable backend files preserve historical source bytes and formatting for provenance. New factory/verification code is checked separately. See the case README for optional solver-dependent construction checks and their limits.
+The cable checks need the `rod` extra; `replay` re-simulates selected takes and takes a few minutes. See the case README for the Newton deployment check and its limits.
 
 ## Running candidates together
 

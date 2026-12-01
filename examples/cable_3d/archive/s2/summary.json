@@ -1,0 +1,356 @@
+{
+ "run_id": "20261122T033903Z-f33ddaf1",
+ "code_commit": "315a034",
+ "acceptance": "unvalidated",
+ "termination_reason": "candidate_space_exhausted",
+ "best_candidate": {
+  "trial_id": "trial-00007-00000",
+  "objective": 10.625420226440283,
+  "max_error": 11.323362522578261,
+  "parameters": {
+   "bending_rigidity": 0.003103045235149697,
+   "twist_ratio": 0.639387847192843,
+   "k1_100": 2.115179766203109,
+   "k1_200": 3.6947210816080593,
+   "k1_300": 5.227366218659851,
+   "k1_400": 3.01900160176611,
+   "k1_500": 5.021540787042742,
+   "k2_100": 0.2226388886037629,
+   "k2_200": 0.5520006195720457,
+   "k2_300": -4.453903269050398,
+   "k2_400": 1.7125284652985755,
+   "k2_500": -5.697345889982471,
+   "clamp_yaw_deg": -2.6087830602843685,
+   "clamp_pitch_deg": 0.5877890081380759,
+   "roll_030_0_take2": 0.4526126957196617,
+   "roll_030_0_take3": -1.905586619298333,
+   "roll_030_180_take1": 3.016049261424719,
+   "roll_030_180_take2": 1.0497964253055834,
+   "roll_030_180_take3": 1.5792833024219242,
+   "roll_030_270_take1": -0.2661372319209647,
+   "roll_030_270_take2": -0.4969023541463464,
+   "roll_030_270_take3": -0.7422501272216984,
+   "roll_030_90_take1": -6.584681248917715,
+   "roll_030_90_take2": -3.124772482585353,
+   "roll_030_90_take3": -2.5325105877858363,
+   "roll_050_0_take1": -6.328111092058361,
+   "roll_050_0_take2": -7.268161530933003,
+   "roll_050_0_take3": -8.24690566028125,
+   "roll_050_180_take1": -9.09308383698618,
+   "roll_050_180_take2": -1.299268859493818,
+   "roll_050_180_take3": -2.237509491854471,
+   "roll_050_270_take1": 4.046534309791827,
+   "roll_050_270_take2": 1.3608930694812678,
+   "roll_050_270_take3": -1.0761909796577953,
+   "roll_050_90_take1": -23.60657494428316,
+   "roll_050_90_take2": -15.591007598458344,
+   "roll_050_90_take3": -14.371681767403388
+  }
+ },
+ "numerical_qualification": {
+  "mode": "refinement",
+  "scope": "declared_refinements",
+  "passed": true,
+  "probes": [
+   {
+    "template": "0ecb8244c9b1574e779e",
+    "feature_difference_max": 0.0064344224296251085,
+    "passed": true
+   },
+   {
+    "template": "55cbed63af260a54e17d",
+    "feature_difference_max": 8.606089574314524e-08,
+    "passed": true
+   }
+  ],
+  "tolerance": 0.01473139127471974
+ },
+ "identifiability": {
+  "rank": 37,
+  "raw_dimension": 37,
+  "conclusive": true,
+  "threshold": 0.6634638446195387,
+  "singular_values": [
+   663.4638446195387,
+   171.5243333600528,
+   126.44327792923933,
+   115.72955847219019,
+   103.34995958555878,
+   62.08086617596202,
+   40.93882742102778,
+   37.2592335035938,
+   26.223320701550055,
+   18.328165287091064,
+   15.628780416043506,
+   14.640945504086346,
+   14.09112075360688,
+   11.636431587680452,
+   10.502971584680646,
+   10.239743212006264,
+   10.023135704154098,
+   9.89353718918617,
+   9.721205000700602,
+   9.418520200112278,
+   9.403996241375802,
+   9.398012275584977,
+   9.302453226295771,
+   8.747542693590093,
+   8.614159134826057,
+   8.462071612068764,
+   8.244990859607556,
+   8.122441654951915,
+   8.067903120990378,
+   7.91928072590163,
+   7.463387904694267,
+   7.031708419130905,
+   5.548972542245535,
+   5.344235837856153,
+   4.392692575847391,
+   2.836701755444818,
+   2.4548623365560402
+  ],
+  "scope": "local; not a proof of global uniqueness"
+ },
+ "training_retest": {
+  "passed": true,
+  "status": "evaluated",
+  "experiments": [
+   {
+    "experiment": "0.30m_roll0/take1",
+    "valid": true,
+    "point_rms_m": 0.007424529731261509,
+    "max_point_error_m": 0.012068321737733785,
+    "passed": true,
+    "objective": 18.374547243462032,
+    "max_error": 8.723969381271763
+   },
+   {
+    "experiment": "0.30m_roll0/take2",
+    "valid": true,
+    "point_rms_m": 0.002997279098231473,
+    "max_point_error_m": 0.006406925120779109,
+    "passed": true,
+    "objective": 2.994560664231758,
+    "max_error": 4.943133068893574
+   },
+   {
+    "experiment": "0.30m_roll0/take3",
+    "valid": true,
+    "point_rms_m": 0.0034694702208200906,
+    "max_point_error_m": 0.005186977610191352,
+    "passed": true,
+    "objective": 4.01240787105247,
+    "max_error": 3.719676047215903
+   },
+   {
+    "experiment": "0.30m_roll90/take1",
+    "valid": true,
+    "point_rms_m": 0.004157991334051541,
+    "max_point_error_m": 0.007429944077078101,
+    "passed": true,
+    "objective": 5.762963978015905,
+    "max_error": 6.329867157182286
+   },
+   {
+    "experiment": "0.30m_roll90/take2",
+    "valid": true,
+    "point_rms_m": 0.0046232261969253365,
+    "max_point_error_m": 0.006518309482027363,
+    "passed": true,
+    "objective": 7.124740155978903,
+    "max_error": 6.141658792841155
+   },
+   {
+    "experiment": "0.30m_roll90/take3",
+    "valid": true,
+    "point_rms_m": 0.00574259193345199,
+    "max_point_error_m": 0.008084767369793454,
+    "passed": true,
+    "objective": 10.992454038049289,
+    "max_error": 7.234529134656695
+   },
+   {
+    "experiment": "0.30m_roll180/take1",
+    "valid": true,
+    "point_rms_m": 0.007909821165559786,
+    "max_point_error_m": 0.013427085375398667,
+    "passed": true,
+    "objective": 20.855090290379188,
+    "max_error": 8.700872959401751
+   },
+   {
+    "experiment": "0.30m_roll180/take2",
+    "valid": true,
+    "point_rms_m": 0.004821912187761578,
+    "max_point_error_m": 0.006567010110090426,
+    "passed": true,
+    "objective": 7.750279048827882,
+    "max_error": 5.499490873370854
+   },
+   {
+    "experiment": "0.30m_roll180/take3",
+    "valid": true,
+    "point_rms_m": 0.004584125572887901,
+    "max_point_error_m": 0.006395767904364283,
+    "passed": true,
+    "objective": 7.004735756001608,
+    "max_error": 4.808071138435578
+   },
+   {
+    "experiment": "0.30m_roll270/take1",
+    "valid": true,
+    "point_rms_m": 0.007128891070603769,
+    "max_point_error_m": 0.011472997325144096,
+    "passed": true,
+    "objective": 16.94036263217805,
+    "max_error": 9.214631397362893
+   },
+   {
+    "experiment": "0.30m_roll270/take2",
+    "valid": true,
+    "point_rms_m": 0.004439452425159366,
+    "max_point_error_m": 0.007342688394766542,
+    "passed": true,
+    "objective": 6.569579278417791,
+    "max_error": 6.216279075388909
+   },
+   {
+    "experiment": "0.30m_roll270/take3",
+    "valid": true,
+    "point_rms_m": 0.002957788776691305,
+    "max_point_error_m": 0.004042256684035669,
+    "passed": true,
+    "objective": 2.916171482507014,
+    "max_error": 3.3325312469630886
+   },
+   {
+    "experiment": "0.50m_roll0/take1",
+    "valid": true,
+    "point_rms_m": 0.005239360093683023,
+    "max_point_error_m": 0.00793319675278485,
+    "passed": true,
+    "objective": 9.150298063759392,
+    "max_error": 6.485901997778376
+   },
+   {
+    "experiment": "0.50m_roll0/take2",
+    "valid": true,
+    "point_rms_m": 0.00556406840771889,
+    "max_point_error_m": 0.008264321703951194,
+    "passed": true,
+    "objective": 10.319619081925143,
+    "max_error": 6.915524376993249
+   },
+   {
+    "experiment": "0.50m_roll0/take3",
+    "valid": true,
+    "point_rms_m": 0.005130224073732142,
+    "max_point_error_m": 0.0077240234038399285,
+    "passed": true,
+    "objective": 8.77306634890027,
+    "max_error": 6.8810308400435725
+   },
+   {
+    "experiment": "0.50m_roll90/take1",
+    "valid": true,
+    "point_rms_m": 0.008137580244236678,
+    "max_point_error_m": 0.01126202958199891,
+    "passed": true,
+    "objective": 22.073404077130352,
+    "max_error": 9.88465712223302
+   },
+   {
+    "experiment": "0.50m_roll90/take2",
+    "valid": true,
+    "point_rms_m": 0.00593041559807596,
+    "max_point_error_m": 0.010899948818097109,
+    "passed": true,
+    "objective": 11.723276388634213,
+    "max_error": 8.365896116619652
+   },
+   {
+    "experiment": "0.50m_roll90/take3",
+    "valid": true,
+    "point_rms_m": 0.006092990073362965,
+    "max_point_error_m": 0.009593193511804087,
+    "passed": true,
+    "objective": 12.37484267803321,
+    "max_error": 8.578006077697598
+   },
+   {
+    "experiment": "0.50m_roll180/take1",
+    "valid": true,
+    "point_rms_m": 0.0066971714029395646,
+    "max_point_error_m": 0.01148129984288441,
+    "passed": true,
+    "objective": 14.950701600117165,
+    "max_error": 8.223958059971183
+   },
+   {
+    "experiment": "0.50m_roll180/take2",
+    "valid": true,
+    "point_rms_m": 0.004032658064127336,
+    "max_point_error_m": 0.005959235787752627,
+    "passed": true,
+    "objective": 5.420777020723746,
+    "max_error": 4.521580089213911
+   },
+   {
+    "experiment": "0.50m_roll180/take3",
+    "valid": true,
+    "point_rms_m": 0.008120121633014945,
+    "max_point_error_m": 0.014269754637970132,
+    "passed": true,
+    "objective": 21.978791778319106,
+    "max_error": 11.323362522578373
+   },
+   {
+    "experiment": "0.50m_roll270/take1",
+    "valid": true,
+    "point_rms_m": 0.004160588650883251,
+    "max_point_error_m": 0.006520412017090558,
+    "passed": true,
+    "objective": 5.770165973952835,
+    "max_error": 6.137511548699516
+   },
+   {
+    "experiment": "0.50m_roll270/take2",
+    "valid": true,
+    "point_rms_m": 0.00611659995882854,
+    "max_point_error_m": 0.011741507704592275,
+    "passed": true,
+    "objective": 12.4709316854471,
+    "max_error": 9.124604256170038
+   },
+   {
+    "experiment": "0.50m_roll270/take3",
+    "valid": true,
+    "point_rms_m": 0.0051106706894071844,
+    "max_point_error_m": 0.009836895354573171,
+    "passed": true,
+    "objective": 8.706318298521904,
+    "max_error": 7.786965863116155
+   }
+  ],
+  "limits": {
+   "approved_by_user": true,
+   "approved_on": "2026-11-18",
+   "take_point_rms_m": 0.017,
+   "take_max_point_error_m": 0.032,
+   "condition_point_rms_m": 0.011,
+   "holdout_protocol": "freeze all material and rest-shape parameters from S2; at 0.40 m refit only the four per-condition roll corrections; clamp distance from the tip-band rule (free length minus tracked arc)",
+   "basis": "worst development values of the reference-rod S2 fit (16.9 / 31.2 / 10.1 mm), rounded up"
+  }
+ },
+ "numerical_retest": [
+  {
+   "passed": true,
+   "feature_difference_max": 0.005218254893842866
+  },
+  {
+   "passed": true,
+   "feature_difference_max": 5.5159830286699574e-08
+  }
+ ],
+ "validation_status": "unvalidated"
+}

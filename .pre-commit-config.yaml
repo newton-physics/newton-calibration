@@ -18,7 +18,8 @@ repos:
     hooks:
       - id: check-added-large-files
         args: [--maxkb=500]
-        exclude: ^examples/cable_calibration/reports/cable_calibration_(en|zh)\.html$
+        # Bundled cable evidence and archived predictions; see examples/cable_3d/data/README.md.
+        exclude: ^examples/cable_3d/(data/release\.npz|archive/predictions\.npz)$
       - id: check-case-conflict
       - id: check-illegal-windows-names
       - id: check-json
@@ -34,11 +35,9 @@ repos:
     hooks:
       # Run the linter.
       - id: ruff
-        exclude: ^examples/cable_calibration/backends/
         args: [--fix] # Apply fixes to resolve lint violations.
       # Run the formatter.
       - id: ruff-format
-        exclude: ^examples/cable_calibration/backends/
   - repo: https://github.com/crate-ci/typos
     rev: v1.51.1
     hooks:
@@ -52,7 +51,7 @@ repos:
         entry: python scripts/check_warp_array_syntax.py
         language: system
         types: [python]
-        exclude: ^(scripts/check_warp_array_syntax\.py$|examples/cable_calibration/backends/)
+        exclude: ^scripts/check_warp_array_syntax\.py$
       - id: no-patch-dict-sys-modules
         name: patch individual sys.modules entries instead of patch.dict(sys.modules)
         # patch.dict also drops modules first imported inside it (e.g. Warp internals).

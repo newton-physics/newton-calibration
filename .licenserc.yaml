@@ -18,9 +18,6 @@ header:
     - "**/*.yaml"
     - "**/*.yml"
     - "**/*.toml"
-    # These are retained software example fixtures, including their reports.
-    - "examples/cable_calibration/data/asset.md"
-    - "examples/cable_calibration/reports/*.html"
 
   # Local environments, build products, and run outputs are not project source.
   paths-ignore:

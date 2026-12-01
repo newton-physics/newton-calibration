@@ -93,6 +93,6 @@ Propose a distal-motion metric without silently changing the existing thresholds
 - A new run only when execution is in scope; no replacement of Tuning.run().
 - A report of actual termination, retest, validation and release status.
 
-In the cable example, the critical user decisions included the 17 cm length correction, unchanged clamp during board reversal, fitting a shared angle, using 32-segment equivalent parameters, and later testing SLS. Numerical accuracy and actual parameter binding were checked in implementation, not assumed from an old template.
+In the cable example, the critical user decisions included fitting on a float64 reference rod with Newton as a deployment check, one clamp roll per re-clamped take, the validation protocol and thresholds frozen before any held-out result, a common clamp tilt after residual diagnostics, and a finer segment length for the release dynamics after a failed qualification. Numerical accuracy and actual parameter binding were checked in implementation, not assumed from an old template.
 
 See the [acceptance scenarios](../codex-skills/standard-tuning/references/acceptance-scenarios.md). See [usage and validation scope](tuning-skills-implementation.md); format checks are not benchmarks of automatic skill-selection accuracy.

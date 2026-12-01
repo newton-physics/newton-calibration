@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Run your first calibration
 
-[Calibration guide](calibration-guide.md) · [Integration guide](integration-guide.md) · [Cable study](../examples/cable_calibration/README.md)
+[Calibration guide](calibration-guide.md) · [Integration guide](integration-guide.md) · [Cable study](../examples/cable_3d/README.md)
 
 Fit contact friction for a box simulated by Newton’s `SolverXPBD`, read the result, then use the same interfaces with your own observations and model. The reference trajectories are analytical synthetic data with known initial speeds and friction.
 
@@ -396,20 +396,21 @@ For the same sliding task, use the reference X-position trajectories and physica
 
 Run the baseline experiment first. Check parameter readback, observation times, channel order, units, and coordinate frames. Perturb friction and confirm that the intended material fields and trajectory change. Repeat runs with fresh environments to check state isolation, then export and reload a candidate and compare its response under the same conditions. Complete numerical qualification and held-out validation with the new backend. [Adapter checks](integration-guide.md#contracts-to-check-during-integration)
 
-For a cable, robot, or another object, also replace the scene, experiment inputs, and observation channels. Supply the corresponding `Evidence` and `Experiment` data, define its `Parameters` and `Template`, and choose scales, scoring rules, and validation thresholds for that task. The cable adapter demonstrates the mapping from continuum bending rigidity to discrete joint coefficients, together with measured static and dynamic observations. [Cable parameter registration](calibration-guide.md#cable-example-registering-measured-quantities-and-initial-assumptions)
+For a cable, robot, or another object, also replace the scene, experiment inputs, and observation channels. Supply the corresponding `Evidence` and `Experiment` data, define its `Parameters` and `Template`, and choose scales, scoring rules, and validation thresholds for that task. The cable example demonstrates the mapping from continuum bending and twisting rigidity to discrete joint coefficients, together with measured static and dynamic observations. [Cable parameter registration](calibration-guide.md#cable-example-registering-measured-quantities-and-initial-assumptions)
 
 ## Learn from the cable experiment
 
-The completed no-plug study follows a 17 cm free cable. Static shapes constrain bending and the clamp boundary. Release motion exposes a period-and-decay mismatch, leading to a rate-dependent SLS model. The selected model's dynamic coordinate RMSE is about 0.844 mm under the stated mask and numerical configuration. These observations also informed model selection, so interpreting the result requires that evidence-use history. [Cable estimation example](calibration-guide.md#cable-example-revising-the-estimate-from-its-residuals)
+The recorded study follows a 1.405 m network cable tracked by motion capture at three free lengths and four clamp rolls. Static shapes constrain bending and twisting stiffness, the rest curvature and the clamp orientation; the statics passed validation on the held-out 0.40 m shapes. Release motion then adds a fast and a slow viscoelastic branch. That stage passes its position gate on every take, but the model damps the 0.30 m swing at about half the measured rate, and it has no independent validation yet. [Cable estimation example](calibration-guide.md#cable-example-revising-the-estimate-from-its-residuals)
 
-To reproduce the scores from bundled observations and saved predictions, install the cable extra and run the archive check from a checkout.
+To check the archived results against the bundled observations, install the `rod` extra (Python 3.12 or later) and run the checks from a checkout.
 
 ```bash
-python -m pip install -e ".[cable]"
-python -m examples.cable_calibration.verify
+python -m pip install -e ".[cma,cable,rod]"
+python -m examples.cable_3d.verify   # seconds, no simulation
+python -m examples.cable_3d.replay   # a few minutes, re-simulates selected takes
 ```
 
-The check covers all 14 retained traces and reports the historical run outcomes. The completed fitting example in the guide uses the no-plug observations. The archived runs retain `rejected_training` for A and `rejected_validation` for B, B*, and C under their original acceptance protocols. Keep those outcomes with the scores when interpreting or reproducing the study. [Archive scope and reproduction](../examples/cable_calibration/README.md#1-verify-the-reported-results-without-simulation)
+`verify` rebuilds both stages from the bundled data, requires the template and evidence identities recorded by the original runs, re-scores the archived predictions and checks the recorded outcomes, including the S2 validation. Both runs are recorded as `unvalidated`, because validation is external to the lifecycle; keep that status with the scores when interpreting or reproducing the study. [Case study and reproduction](../examples/cable_3d/README.md)
 
 ## Work with the skills
 

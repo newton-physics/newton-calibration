@@ -70,7 +70,7 @@ There are several ways to participate:
 * Wait for feedback from [Project Members](https://github.com/newton-physics/newton-governance/blob/main/CONTRIBUTING.md#project-members) before proceeding.
 * Implement the feature following the [source code guidelines](CODING_GUIDELINES.rst).
 * Add comprehensive testing for the new feature.
-* Ensure all existing tests pass and that the archived cable scoring (`python -m examples.cable_calibration.verify`) still reproduces its recorded metrics.
+* Ensure all existing tests pass and that the cable example's checks (`python -m examples.cable_3d.verify` and `python -m examples.cable_3d.replay`) still reproduce its recorded results.
 * Update or add documentation for the new feature.
 * Have a signed CLA on file (see [Legal Requirements](https://github.com/newton-physics/newton-governance/blob/main/CONTRIBUTING.md#legal-requirements)).
 * Have the pull request approved by a [Project Member](https://github.com/newton-physics/newton-governance/blob/main/CONTRIBUTING.md#project-members) and merged into the codebase.
@@ -97,7 +97,7 @@ Cases live under `examples/`, one directory each, and use the public `newton_cal
 * a script that generates the recordings, or a documented way to obtain them, with their content hashes (see "Assets and Recordings" below);
 * a `README.md` that states the physical setup, units, the Newton revision, the hardware the case was run on, and what was and was not validated.
 
-Use public Newton APIs; do not import from `newton._src`. The one existing exception is the archived cable stage C, which binds to a patched solver; see the [cable example README](examples/cable_calibration/README.md#5-construct-or-rerun-a-stage-with-newton). Do not silently replace a pinned solver revision or patch with a released package; record the change and rerun the affected checks.
+Use public Newton APIs; do not import from `newton._src`. Do not silently replace a pinned solver revision or patch with a released package; record the change and rerun the affected checks.
 
 Measured data, numerical settings, archived scores and acceptance statuses are evidence. Preserve them when reorganizing a case, and never reinterpret a historical rejection as acceptance.
 

@@ -27,10 +27,11 @@ The default Ruff checks use the shared Newton profile in `ruff-newton.toml`.
 ```bash
 uv run --extra cma --extra dev -m newton_calibration.tests
 uv run --extra cma --extra dev -m newton_calibration.tests -k test_workflow  # matching tests
-python -m examples.cable_calibration.verify                                  # archived cable scoring, CPU
+python -m examples.cable_3d.verify                                          # archived cable records, CPU, no simulation
+python -m examples.cable_3d.replay                                          # cable reference-rod replay, CPU, a few minutes
 ```
 
-The CPU suite uses synthetic cases and archived cable evidence. Run new Newton simulations separately with the pinned solver and record the hardware and scope of validation.
+The CPU suite uses synthetic cases and the bundled cable evidence; the cable checks need the `rod` extra (Python 3.12 or later). Run new Newton simulations separately with the pinned solver and record the hardware and scope of validation.
 
 ## Documentation
 
