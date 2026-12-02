@@ -1,0 +1,202 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The Newton Developers
+# SPDX-License-Identifier: Apache-2.0
+
+name: Newton main compatibility
+
+# Runs the pinned Newton integration tests against the current Newton main.
+# It reports on its own and is not part of the checks that a pull request needs.
+#
+# The schedule runs only when the repository variable NEWTON_MAIN_TRIAGE names
+# the accounts (comma-separated logins) that triage a failure; they are assigned
+# to the issue that a failed scheduled run opens. A manual run needs no variable
+# and opens no issue.
+
+on:
+  schedule:
+    - cron: "0 11 * * *"  # daily at 11:00 UTC
+  workflow_dispatch:
+    inputs:
+      newton-ref:
+        description: "Newton branch to test"
+        required: false
+        default: main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  compat:
+    if: >-
+      github.repository == 'newton-physics/newton-calibration' &&
+      (github.event_name == 'workflow_dispatch' || vars.NEWTON_MAIN_TRIAGE != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      newton-sha: ${{ steps.resolve.outputs.sha }}
+      failed-stage: ${{ steps.stage.outputs.failed }}
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
+        with:
+          version: "0.13.5"
+          prune-cache: true
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+        with:
+          python-version: "3.12"
+
+      # One commit for the whole run: every later step uses this SHA, not the branch.
+      - name: Resolve the Newton revision
+        id: resolve
+        env:
+          NEWTON_REF: ${{ inputs.newton-ref || 'main' }}
+        run: |
+          sha="$(git ls-remote https://github.com/newton-physics/newton.git "refs/heads/$NEWTON_REF" | cut -f1)"
+          if [ -z "$sha" ]; then
+            echo "::error::Newton has no branch named '$NEWTON_REF'"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Newton \`$NEWTON_REF\` is at \`$sha\`; calibration is at \`$GITHUB_SHA\`." >> "$GITHUB_STEP_SUMMARY"
+
+      # The project comes from the lock file without its newton extra; Newton and the
+      # Warp version it asks for come from the resolved commit. Later steps use
+      # `uv run --no-sync` so that uv does not bring the environment back to the lock file.
+      - name: Install the project and Newton at the resolved revision
+        id: install
+        env:
+          NEWTON_SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          uv sync --locked --python 3.12
+          uv pip install "newton @ git+https://github.com/newton-physics/newton.git@$NEWTON_SHA"
+
+      - name: Require the resolved Newton revision
+        id: runtime
+        env:
+          NEWTON_SHA: ${{ steps.resolve.outputs.sha }}
+        run: |
+          records="$RUNNER_TEMP/newton-main-records"
+          mkdir -p "$records"
+          echo "NEWTON_CALIBRATION_TEST_WORKSPACE=$records" >> "$GITHUB_ENV"
+          uv run --no-sync python scripts/ci/newton_runtime.py --expect-revision "$NEWTON_SHA" --output "$records/runtime.json"
+
+      - name: Build and step the Newton adapter
+        id: interface
+        run: uv run --no-sync -m newton_calibration.tests -k test_adapter_builds_and_steps --expect-skips ""
+
+      - name: XPBD box-friction calibration (CPU, float32)
+        id: calibration
+        run: uv run --no-sync -m newton_calibration.tests -k TestNewtonBoxFriction. --expect-skips ""
+
+      - name: Summarize the calibration result
+        if: ${{ !cancelled() }}
+        run: |
+          for result in "$RUNNER_TEMP"/newton-main-records/box-friction/*/result.json; do
+            [ -f "$result" ] || continue
+            { echo '```json'; cat "$result"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      # The first failed step says what kind of failure this is.
+      - name: Name the failed stage
+        id: stage
+        if: ${{ !cancelled() }}
+        env:
+          RESOLVE: ${{ steps.resolve.outcome }}
+          INSTALL: ${{ steps.install.outcome }}
+          RUNTIME: ${{ steps.runtime.outcome }}
+          INTERFACE: ${{ steps.interface.outcome }}
+          CALIBRATION: ${{ steps.calibration.outcome }}
+        run: |
+          failed=""
+          if [ "$RESOLVE" != success ] || [ "$INSTALL" != success ]; then
+            failed="installation (network, dependency resolution or build)"
+          elif [ "$RUNTIME" != success ]; then
+            failed="runtime identity (the environment does not import the resolved Newton)"
+          elif [ "$INTERFACE" != success ]; then
+            failed="Newton interface (the adapter no longer builds or steps)"
+          elif [ "$CALIBRATION" != success ]; then
+            failed="calibration result (numerical behavior or acceptance changed)"
+          fi
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
+          echo "Failed stage: ${failed:-none}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the runtime report and run records
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: newton-main-records
+          path: ${{ runner.temp }}/newton-main-records
+          retention-days: 30
+          if-no-files-found: warn
+
+  # A failed scheduled run opens one issue, or comments on the open one, and assigns
+  # the triage accounts. The next passing scheduled run closes it.
+  report:
+    needs: compat
+    if: ${{ !cancelled() && github.event_name == 'schedule' && needs.compat.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - name: Open, update or close the compatibility issue
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd  # v8.0.0
+        env:
+          RESULT: ${{ needs.compat.result }}
+          NEWTON_SHA: ${{ needs.compat.outputs.newton-sha }}
+          FAILED_STAGE: ${{ needs.compat.outputs.failed-stage }}
+          TRIAGE: ${{ vars.NEWTON_MAIN_TRIAGE }}
+        with:
+          script: |
+            const title = 'Newton main compatibility check is failing';
+            const { RESULT, NEWTON_SHA, FAILED_STAGE, TRIAGE } = process.env;
+            const run = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const newton = NEWTON_SHA
+              ? `[\`${NEWTON_SHA.slice(0, 12)}\`](https://github.com/newton-physics/newton/commit/${NEWTON_SHA})`
+              : 'not resolved';
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'open', creator: 'github-actions[bot]', per_page: 100,
+            });
+            const issue = open.find((item) => item.title === title && !item.pull_request);
+
+            if (RESULT === 'success') {
+              if (issue) {
+                const body = `Passing again with Newton ${newton} and calibration \`${context.sha.slice(0, 12)}\`: ${run}`;
+                await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body });
+                await github.rest.issues.update({ ...context.repo, issue_number: issue.number, state: 'closed' });
+              }
+              return;
+            }
+
+            const body = [
+              `The scheduled check against Newton main ended as \`${RESULT}\`.`,
+              '',
+              `- Failed stage: ${FAILED_STAGE || 'not reported (the job stopped before its tests)'}`,
+              `- Newton revision: ${newton}`,
+              `- Calibration revision: \`${context.sha}\``,
+              `- Run, logs and records: ${run}`,
+              '',
+              'Pull requests are checked against the pinned Newton revision and are not blocked by this.',
+            ].join('\n');
+            if (issue) {
+              await github.rest.issues.createComment({ ...context.repo, issue_number: issue.number, body });
+              return;
+            }
+            const assignees = TRIAGE.split(',').map((login) => login.trim()).filter(Boolean);
+            await github.rest.issues.create({ ...context.repo, title, body, assignees });

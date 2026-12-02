@@ -46,6 +46,7 @@ Continue with the **[step-by-step quickstart](docs/quickstart.md)** to inspect t
 |---|---|---|
 | Sliding box · Newton XPBD | Fit one physical parameter against analytical evidence, check numerical accuracy, and validate at a held-out initial speed | [Run and inspect](docs/quickstart.md) · [Source](examples/box_friction_calibration/) |
 | Measured cable · Newton VBD | Use static shapes and release motion to fit parameters, interpret residuals, and refine the model | [Calibration workflow](docs/calibration-guide.md) · [Case study](examples/cable_calibration/README.md) |
+| Static 3D cable · NumPy reference rod, Newton VBD check | Separate a network cable's rest curvature from its sag with the clamp-roll scan and twist bars, and compute its shape without gravity | [Case](examples/cable_3d_static/README.md) · [Source](examples/cable_3d_static/) |
 
 ### Cable release experiment
 
