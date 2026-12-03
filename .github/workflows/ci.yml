@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install CPU dependencies
-        run: uv sync --locked --python "${{ matrix.python }}" --extra cma --extra cable --extra dev
+        run: uv sync --locked --python "${{ matrix.python }}" --extra cma --extra cable --extra actuator --extra dev
       - name: Repository checks
         run: uv run --no-sync pre-commit run --all-files
       - name: Core behavior

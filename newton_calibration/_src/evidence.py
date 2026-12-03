@@ -20,8 +20,9 @@ class Experiment:
     """``Experiment`` holds one experiment's reference outputs and scoring conditions.
 
     Put control commands, loads, and initial states in ``Template.experiment_settings``
-    under the same experiment ID. The environment uses those settings to run the
-    forward problem.
+    under the same experiment ID; put measured ones, such as recorded commands, in
+    ``Experiment.inputs`` so they are part of the evidence. The environment uses both to
+    run the forward problem.
     """
 
     id: str
@@ -44,6 +45,11 @@ class Experiment:
     """Positive finite relative experiment weight in the combined objective."""
     repeats: int = 1
     """Simulation repeats against the same reference, executed with experiment ``seed + repeat``."""
+    inputs: Mapping[str, np.ndarray] | None = None
+    """Measured per-experiment inputs, such as recorded commands or an initial state, as a nonempty
+    mapping of named finite arrays. They are converted to ``float64``, included in the fingerprint and
+    split with the reference. ``Template`` passes them to ``create_environment()`` and
+    ``create_batch_environment()`` as an additional ``inputs=`` keyword."""
 
     def normalized(self) -> Experiment:
         reference = np.array(self.reference, dtype=np.float64)
@@ -71,7 +77,19 @@ class Experiment:
             or (times[1:] <= times[:-1]).any()
         ):
             raise ValueError("invalid observation time axis")
-        return Experiment(self.id, self.group, reference, times, scale.copy(), mask, self.weight, self.repeats)
+        inputs = None
+        if self.inputs is not None:
+            if not isinstance(self.inputs, Mapping) or not self.inputs:
+                raise ValueError("experiment inputs must be a nonempty mapping of named arrays")
+            inputs = {}
+            for name, value in self.inputs.items():
+                array = np.array(value, dtype=np.float64)
+                if not isinstance(name, str) or not name or not array.size:
+                    raise ValueError("experiment inputs need nonempty names and arrays")
+                if not np.isfinite(array).all():
+                    raise ValueError(f"nonfinite experiment input {name!r}")
+                inputs[name] = array
+        return Experiment(self.id, self.group, reference, times, scale.copy(), mask, self.weight, self.repeats, inputs)
 
 
 class Evidence:

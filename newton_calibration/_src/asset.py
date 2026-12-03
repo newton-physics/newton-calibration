@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -125,6 +126,8 @@ class Asset(ABC):
     ) -> Environment:
         """One fresh environment, with the applied parameter values available for readback.
 
+        Template passes ``inputs=experiment.inputs`` only for experiments that declare inputs.
+
         ``create_environment()`` receives merged fixed and candidate parameters, constructs
         an independent model, solver, and state, and applies experiment boundaries and
         initial conditions.
@@ -168,9 +171,11 @@ class Asset(ABC):
 
     def reload(self, path: str | os.PathLike[str]) -> Self:
         """Calling ``reload(path)`` on the original asset returns an instance of the same type
-        with the candidate baseline. Its ``create_environment()`` must still construct fresh
-        mutable state. Subclasses that cache mutable models must handle rebuilding and
-        isolation."""
+        with the candidate baseline. ``Tuning`` compares the reloaded baseline with the selected
+        candidate within the Rollout readback tolerances and records the comparison as
+        ``analysis_reports["export_roundtrip"]``. Its ``create_environment()`` must still
+        construct fresh mutable state. Subclasses that cache mutable models must handle
+        rebuilding and isolation."""
         data = json.loads(Path(path).read_text())
         if (
             data["schema"] != "newton-calibration-asset/1"
@@ -181,3 +186,13 @@ class Asset(ABC):
         loaded = copy.copy(self)
         loaded.baseline_parameters = immutable(data["parameters"])
         return loaded
+
+    def release(self, candidate_path: str | os.PathLike[str], directory: str | os.PathLike[str]) -> Path:
+        """Publish an accepted export into ``directory`` and return the released asset path.
+
+        The default copies the export to ``asset<suffix>``, keeping the export's file type.
+        """
+        candidate_path = Path(candidate_path)
+        published = Path(directory) / f"asset{candidate_path.suffix}"
+        shutil.copyfile(candidate_path, published)
+        return published
