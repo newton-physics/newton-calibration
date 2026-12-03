@@ -77,7 +77,7 @@ jobs:
           uv run --no-sync newton-calibration demo --case oscillator --optimizer cma_es --workspace "$RUNNER_TEMP/oscillator"
       - name: Build package and check installed wheel
         run: |
-          uv run --no-sync -m build
+          uv build
           uv pip uninstall newton-calibration
           uv pip install --no-deps dist/*.whl
           cd "$RUNNER_TEMP"
