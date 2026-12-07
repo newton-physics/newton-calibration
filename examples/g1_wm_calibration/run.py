@@ -11,6 +11,8 @@ import sys
 import time
 from pathlib import Path
 
+from examples.wm_calibration.config import profile_identity, runtime_options
+
 from .arguments import create_parser, validate_args
 from .artifacts import write_json
 
@@ -38,23 +40,7 @@ def layout(args) -> dict:
 
 
 def _internal_options(args) -> list[str]:
-    result = []
-    for name, value in vars(args).items():
-        if name in {"stage", "dry_run"} or value is None:
-            continue
-        flag = "--" + name.replace("_", "-")
-        if isinstance(value, bool):
-            if value:
-                result.append(flag)
-        elif isinstance(value, (list, tuple)):
-            result.extend((flag, *(str(item) for item in value)))
-        elif isinstance(value, Path):
-            # Resolving a virtualenv's Python symlink discards its site-packages.
-            path = value.expanduser().absolute() if name == "runtime_python" else value.expanduser().resolve()
-            result.extend((flag, str(path)))
-        else:
-            result.extend((flag, str(value)))
-    return result
+    return runtime_options(args)
 
 
 def stage_commands(args, stage: str) -> list[list[str]]:
@@ -230,6 +216,7 @@ def execute_stage(args, stage: str) -> None:
                 "duration_seconds": time.time() - started,
                 "returncode": returncode,
                 "log": str(logs / f"{stem}.log"),
+                **_profile_receipt(args),
             },
         )
         if returncode:
@@ -243,6 +230,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = create_parser()
     args = parser.parse_args(argv)
     validate_args(args, parser)
+    if args.config is not None:
+        from examples.wm_calibration.run import main as run_profile  # noqa: PLC0415 -- Avoid the launcher import cycle.
+
+        return run_profile(argv)
     if args.stage == "run":
         stages = ["check"]
         if args.source_workspace:
@@ -259,6 +250,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(json.dumps({"dry_run": True, "stages": stages}))
     return 0
+
+
+def _profile_receipt(args) -> dict:
+    profile = getattr(args, "robot_profile", None)
+    if profile is None:
+        return {}
+    return {"robot_profile": profile_identity(profile)}
 
 
 if __name__ == "__main__":

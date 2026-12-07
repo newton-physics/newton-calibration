@@ -161,9 +161,11 @@ class DenseTrajectories:
     Index rows contain ``[config, clip, first_row, nstates, failed, unused]``.
     Filtered table rows contain ``[shard, config, clip, first_row, nstates, failed]``.
     All sampling coordinates are local to this filtered table.
+    Identification uses ``load_theta=False``: only split/count metadata and
+    content fingerprints are read from configurations, with no target theta.
     """
 
-    def __init__(self, real, configs=None, *, clips=None, splits=("real",), verify_hashes=True):
+    def __init__(self, real, configs=None, *, clips=None, splits=("real",), verify_hashes=True, load_theta=True):
         roots = list(real) if isinstance(real, (list, tuple)) else [real]
         self.shard_dirs = [Path(path).resolve() for path in sorted(roots)]
         if not self.shard_dirs:
@@ -171,12 +173,15 @@ class DenseTrajectories:
         self.real = self.shard_dirs[0]
         self.configs = Path(configs).resolve() if configs is not None else self.real / "configs.npz"
         with np.load(self.configs, allow_pickle=False) as values:
-            self.theta = np.asarray(values["theta"], dtype=np.float32)
             split = np.asarray(values["split"])
-        if self.theta.ndim != 2 or self.theta.shape[1] != DIM or split.shape != (len(self.theta),):
-            raise ValueError("configs.npz must contain theta (N,326) and split (N,)")
-        if not np.isfinite(self.theta).all() or np.any(np.abs(self.theta) > 1 + 1e-6):
-            raise ValueError("Config parameters must be finite normalized values in [-1,1]")
+            self.theta = np.asarray(values["theta"], dtype=np.float32) if load_theta else None
+        if split.ndim != 1 or not len(split):
+            raise ValueError("configs.npz must declare a nonempty one-dimensional split")
+        if self.theta is not None:
+            if self.theta.shape != (len(split), DIM):
+                raise ValueError("configs.npz must contain theta (N,326) and split (N,)")
+            if not np.isfinite(self.theta).all() or np.any(np.abs(self.theta) > 1 + 1e-6):
+                raise ValueError("Config parameters must be finite normalized values in [-1,1]")
         configs_sha = sha256_file(self.configs)
         self.timing, self.shards, self.receipts = DenseTiming(), [], []
         self.data_sha256 = {"configs": configs_sha, "shards": []}
@@ -201,7 +206,7 @@ class DenseTrajectories:
             states = np.load(root / "states.npy", mmap_mode="r", allow_pickle=False)
             actions = np.load(root / "actions.npy", mmap_mode="r", allow_pickle=False)
             index = np.load(root / "index.npy", allow_pickle=False)
-            _validate_arrays(states, actions, index, len(self.theta))
+            _validate_arrays(states, actions, index, len(split))
             for array in (states, actions):
                 if hasattr(array._mmap, "madvise") and hasattr(mmap, "MADV_RANDOM"):
                     array._mmap.madvise(mmap.MADV_RANDOM)

@@ -11,6 +11,13 @@ parameter extraction, five target configurations, trajectory collection,
 world-model training, parameter identification, and held-out physical replay.
 The existing Newton Calibration package, CLI, and examples remain available.
 
+G1 is one adapter for the shared
+[`newton_calibration.world_model`](../../docs/world-model-calibration.md)
+workflow. Use `python -m examples.wm_calibration.run` with
+`--config examples/wm_calibration/configs/g1.json`; switching that file to
+`go2.json` selects the GO2 example. Both profiles use the same timing and
+training recipe. The older G1 entry point below remains available.
+
 ## Selected settings
 
 Key defaults live in [arguments.py](arguments.py). The command line exposes the
@@ -159,10 +166,11 @@ World-model training retains the selected network and two training stages:
 
 | Stage | Batch / horizon | Learning rate | Evaluation / stopping |
 | --- | --- | --- | --- |
-| Baseline | 2048 / 32 | Adam 2e−4, constant | Every 1,000; patience 5; 1% improvement; cap 39,000 |
-| Continuation | 2048 / 32 | Fresh Adam 3e−5; warmup 100; cosine to 10% | Every 400; patience 9; cap 3,200 |
+| Baseline | 2048 / 32 | Adam 2e−4, constant | Exactly 27,000 updates; evaluate every 1,000 |
+| Continuation | 2048 / 32 | Fresh Adam 3e−5; warmup 100; cosine to 10% | Exactly 3,000 updates; evaluate every 400 |
 
-Both use seed 0, gradient clipping at 1, the full 70-channel WM training loss,
+Both disable early stopping (`fixed_steps: true`) and require every requested
+optimizer update to succeed. They use seed 0, gradient clipping at 1, the full 70-channel WM training loss,
 and error-floor scale 0.1. Baseline prefetch uses four workers; continuation
 uses one. Continuation restores the completed baseline's selected checkpoint,
 normalizers, and error floors and verifies that the corpus is unchanged.

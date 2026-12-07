@@ -94,6 +94,13 @@ Use a fresh instance for each run. Do not call `prepare()` followed by `run()` o
 
 ## 4. Assemble your own case
 
+For differentiable learned dynamics, the experimental
+[`newton_calibration.world_model`](world-model-calibration.md) module supplies
+shared configuration, WM learning, and fixed-update parameter identification.
+G1 and GO2 are example adapters, with the same training recipe and separate
+data/model contracts. New systems supply an adapter and JSON profile without
+adding a robot name to the shared optimizer.
+
 The Newton XPBD example shows the full construction of an asset, environment, evidence, and calibration members through the public API. The cable factory assembles real observations and custom solver members. [Full assembly example](quickstart.md#assemble-the-calibration-yourself) · [Cable factory](../examples/cable_calibration/run.py)
 
 1. **Evidence:** create Experiment objects with reference `[T,D]`, times `[T]`, broadcastable positive scales, a Boolean `[T,D]` mask, weights and acquisition-group IDs. Separate training and validation acquisition groups. Slicing one recording does not create an independent experiment.

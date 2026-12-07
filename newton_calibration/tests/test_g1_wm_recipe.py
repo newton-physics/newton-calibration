@@ -60,6 +60,38 @@ def _refresh_receipt(root: Path, **overrides) -> None:
 
 
 class TestG1WMRecipe(unittest.TestCase):
+    def test_observed_view_never_reads_target_parameter_values(self):
+        """Read identification windows without opening the theta member of configs."""
+        original_load = np.load
+
+        class ObservedConfigurations:
+            def __init__(self, archive):
+                self.archive = archive
+
+            def __enter__(self):
+                self.archive.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.archive.__exit__(*args)
+
+            def __getitem__(self, key):
+                if key == "theta":
+                    raise AssertionError("Identification attempted to read private target parameters")
+                return self.archive[key]
+
+        def load(path, *args, **kwargs):
+            result = original_load(path, *args, **kwargs)
+            return ObservedConfigurations(result) if Path(path).suffix == ".npz" else result
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = _write_dataset(Path(temporary) / "data")
+            with patch.object(data.np, "load", side_effect=load):
+                observed = data.DenseTrajectories(root, load_theta=False)
+                self.assertIsNone(observed.theta)
+                batch = observed.load_batch(np.array([0]), np.array([0]), W=32)
+                self.assertEqual(batch.references.shape, (1, 32, 71))
+
     def test_cli_defaults_and_fixed_native_rate(self):
         """Retain current optimization settings and reject incompatible observation rates."""
         parser = arguments.create_parser()
@@ -68,7 +100,9 @@ class TestG1WMRecipe(unittest.TestCase):
         self.assertEqual((args.steps, args.batch_size, args.window), (800, 512, 32))
         self.assertEqual((args.learning_rate, args.adam_betas, args.adam_epsilon), (0.01, [0.9, 0.999], 1e-8))
         self.assertEqual((args.seed, args.eval_every), (0, 25))
-        self.assertEqual((args.wm_baseline_updates, args.wm_continuation_updates), (39000, 3200))
+        self.assertEqual((args.wm_baseline_updates, args.wm_continuation_updates), (27000, 3000))
+        for stage in ("baseline", "continuation"):
+            self.assertIs(arguments.world_model_settings(args, stage)["fixed_steps"], True)
         self.assertEqual((args.window_control_steps, args.score_control_steps, args.rotations), (256, 100, 3))
         for options in (
             ["--physics-dt", "0.005"],

@@ -13,6 +13,8 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from newton_calibration.world_model import collect_world_model_data
+
 from .timing import PhysicsTiming
 
 
@@ -190,36 +192,50 @@ def play_fine(
         counter["i"] += 1
 
     native_env.scene.update = update
-    finished = torch.zeros(E, dtype=torch.bool, device=device)
-    failed = torch.zeros_like(finished)
-    length = torch.zeros(E, dtype=torch.long, device=device)
     t, started = 0, time.perf_counter()
+
+    def step(control, active):
+        nonlocal obs
+        action = policy(obs["policy"], obs["goal"])
+        counter["i"] = 0
+        trace.begin_control_step()
+        obs, _, _, _, _ = env.step(action)
+        trace.end_control_step()
+        tr = capture.latest
+        return {
+            "states": sub.cpu().numpy(),
+            "actions": action.float().cpu().numpy() if tr["a"] is None else tr["a"].cpu().numpy(),
+            "done": tr["done"].cpu().numpy(),
+            "failed": tr["term"].cpu().numpy(),
+        }
+
+    def write_step(control, packet, active, terminal, finite_states):
+        states[control * k + 1 : (control + 1) * k + 1] = packet["states"]
+        actions[control] = packet["actions"]
+        completed = control + 1
+        if storage_dir is not None and completed % 32 == 0:
+            # Bound resident dirty pages without changing a simulation step or environment slot.
+            for array in (states, actions):
+                array.flush()
+                if hasattr(array._mmap, "madvise"):
+                    array._mmap.madvise(mmap.MADV_DONTNEED)
+        if log_every and completed % log_every == 0:
+            rate = completed * E / (time.perf_counter() - started)
+            finished_count = int((~active | packet["done"]).sum())
+            print(
+                f"[play_fine] step {completed}/{T}, {finished_count}/{E} finished, {rate:.0f} env-steps/s", flush=True
+            )
+
     try:
-        while not bool(finished.all()) and t < T:
-            action = policy(obs["policy"], obs["goal"])
-            counter["i"] = 0
-            trace.begin_control_step()
-            obs, _, _, _, _ = env.step(action)
-            trace.end_control_step()
-            tr = capture.latest
-            states[t * k + 1 : (t + 1) * k + 1] = sub.cpu().numpy()
-            actions[t] = action.float().cpu().numpy() if tr["a"] is None else tr["a"].cpu().numpy()
-            alive = ~finished
-            length += alive
-            failed |= alive & tr["term"]
-            finished |= tr["done"]
-            t += 1
-            if storage_dir is not None and t % 32 == 0:
-                # Bound resident dirty pages without changing a simulation step or environment slot.
-                for array in (states, actions):
-                    array.flush()
-                    if hasattr(array._mmap, "madvise"):
-                        array._mmap.madvise(mmap.MADV_DONTNEED)
-            if log_every and t % log_every == 0:
-                rate = t * E / (time.perf_counter() - started)
-                print(
-                    f"[play_fine] step {t}/{T}, {int(finished.sum())}/{E} finished, {rate:.0f} env-steps/s", flush=True
-                )
+        collection_trace = collect_world_model_data(
+            step,
+            write_step,
+            physics_dt=timing.physics_dt,
+            control_dt=timing.control_dt,
+            max_control_steps=T,
+            num_envs=E,
+        )
+        t = collection_trace["control_steps"]
     finally:
         native_env.scene.update = original
     if storage_dir is not None:
@@ -228,11 +244,13 @@ def play_fine(
     return {
         "states": states[: t * k + 1],
         "actions": actions[:t],
-        "length": length.cpu().numpy(),
-        "failed": failed.cpu().numpy(),
+        "length": np.asarray(collection_trace["length"], dtype=np.int64),
+        "failed": np.asarray(collection_trace["failed"], dtype=bool),
         "clip": clip.cpu().numpy(),
         "substeps": k,
         "actual_timing": actual_timing,
         "physics_step_trace": trace.to_dict(),
+        "collection_trace": collection_trace,
+        "formal_collection_eligible": collection_trace["formal"],
         "seconds": time.perf_counter() - started,
     }

@@ -1,0 +1,89 @@
+{
+  "schema_version": 1,
+  "timing": {
+    "physics_dt": 0.002,
+    "control_dt": 0.02
+  },
+  "identification": {
+    "steps": 800,
+    "batch_size": 512,
+    "window": 32,
+    "learning_rate": 0.01,
+    "adam_betas": [
+      0.9,
+      0.999
+    ],
+    "adam_epsilon": 1e-08,
+    "seed": 0,
+    "eval_every": 25
+  },
+  "world_model": {
+    "baseline": {
+      "window": 32,
+      "batch": 2048,
+      "lr": 0.0002,
+      "max_updates": 27000,
+      "fixed_steps": true,
+      "eval_every": 1000,
+      "patience": 5,
+      "min_improvement": 0.01,
+      "seed": 0,
+      "prefetch_workers": 4
+    },
+    "continuation": {
+      "window": 32,
+      "batch": 2048,
+      "lr": 3e-05,
+      "max_updates": 3000,
+      "fixed_steps": true,
+      "warmup_updates": 100,
+      "min_lr_ratio": 0.1,
+      "eval_every": 400,
+      "patience": 9,
+      "min_improvement": 0.01,
+      "seed": 0,
+      "prefetch_workers": 1
+    },
+    "floor_scale": 0.1
+  },
+  "dataset": {
+    "count": 5,
+    "robots": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "train_offsets": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "development_windows": 288
+  },
+  "evaluation": {
+    "window_control_steps": 256,
+    "score_control_steps": 100,
+    "rotations": 3
+  },
+  "paths": {
+    "workspace": "../../../workspace/go2-wm"
+  },
+  "runtime": {
+    "device": "cuda:0"
+  },
+  "robot": {
+    "name": "go2",
+    "joint_count": 12,
+    "state_dim": 37,
+    "parameter_dim": 139,
+    "sensor_channels": [
+      27,
+      36
+    ],
+    "loss_denominator": 36
+  },
+  "adapter": "examples.go2_wm_calibration.workflow"
+}

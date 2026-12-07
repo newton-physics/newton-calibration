@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # ruff: noqa: PLC0415
 
-"""Train the fixed baseline, then its selected continuation with a fresh Adam.
+"""Train fixed-step baseline and continuation stages with a fresh Adam each.
 
 World-model training uses all 70 state-difference channels. The sensor-only
 61-channel objective is confined to parameter identification.
@@ -13,78 +13,23 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import queue
-import threading
-import time
 from pathlib import Path
 
 import numpy as np
+
+from newton_calibration.world_model import (
+    evaluate_world_model,
+    fit_world_model_normalizers,
+    run_world_model_training,
+    world_model_evaluation_sets,
+    world_model_learning_rate,
+)
 
 from .arguments import WM_BASELINE, WM_CONTINUATION
 from .artifacts import sha256_file, write_json
 from .data import DenseTrajectories
 
 __all__ = ["train_world_model"]
-
-
-class _Prefetch:
-    """Preserve the original seeded worker streams and bounded prefetch queue."""
-
-    def __init__(self, data, batch, window, seed, workers, *, pin):
-        self.data, self.batch, self.window, self.pin = data, batch, window, pin
-        self.queue = queue.Queue(8)
-        self.stopped = threading.Event()
-        self.failure, self.failure_lock = None, threading.Lock()
-        rng = np.random.default_rng(seed)
-        seeds = rng.integers(1 << 31, size=workers) + np.arange(workers)
-        self.threads = [threading.Thread(target=self._run, args=(seed,), daemon=True) for seed in seeds]
-        for thread in self.threads:
-            thread.start()
-
-    def _put(self, value):
-        while not self.stopped.is_set():
-            try:
-                self.queue.put(value, timeout=0.1)
-                return
-            except queue.Full:
-                pass
-
-    def _run(self, seed):
-        import torch
-
-        try:
-            rng = np.random.default_rng(seed)
-            while not self.stopped.is_set():
-                states, actions, configs = self.data.sample(self.batch, self.window, rng)
-                states, actions = torch.from_numpy(states), torch.from_numpy(actions)
-                if self.pin:
-                    states, actions = states.pin_memory(), actions.pin_memory()
-                self._put((states, actions, torch.from_numpy(configs)))
-        except Exception as error:
-            with self.failure_lock:
-                if self.failure is None:
-                    self.failure = error
-            self._put(error)
-
-    def next(self, device):
-        while True:
-            if self.failure is not None:
-                raise self.failure
-            try:
-                value = self.queue.get(timeout=0.1)
-                break
-            except queue.Empty:
-                if not any(thread.is_alive() for thread in self.threads):
-                    raise RuntimeError("All training prefetch workers exited") from None
-        if isinstance(value, Exception):
-            raise value
-        states, actions, configs = value
-        return states.to(device, non_blocking=True), actions.to(device, non_blocking=True), configs.to(device)
-
-    def close(self):
-        self.stopped.set()
-        for thread in self.threads:
-            thread.join()
 
 
 def _settings(stage, overrides):
@@ -101,6 +46,13 @@ def _settings(stage, overrides):
     if not 0 <= values["min_improvement"] < 1:
         raise ValueError("min_improvement must be in [0,1)")
     values.setdefault("warmup_updates", 0)
+    values.setdefault("fixed_steps", True)
+    if not isinstance(values["fixed_steps"], bool):
+        raise ValueError("fixed_steps must be a boolean")
+    values.setdefault("norm_samples", 4_000_000)
+    values.setdefault("norm_seed", 1)
+    values.setdefault("eval_seed", 12345)
+    values.setdefault("eval_batch", 4096)
     values.setdefault("min_lr_ratio", 0.1)
     if not 0 <= values["warmup_updates"] < values["max_updates"]:
         raise ValueError("warmup_updates must be smaller than max_updates")
@@ -112,45 +64,30 @@ def _settings(stage, overrides):
 
 
 def _lr_multiplier(update, settings):
-    warmup = settings["warmup_updates"]
-    if warmup and update <= warmup:
-        return update / warmup
-    if settings["lr_schedule"] == "constant":
-        return 1.0
-    peak = max(warmup, 1)
-    if settings["max_updates"] == peak:
-        return 1.0
-    progress = (update - peak) / (settings["max_updates"] - peak)
-    floor = settings["min_lr_ratio"]
-    return floor + (1 - floor) * 0.5 * (1 + math.cos(math.pi * progress))
+    return world_model_learning_rate(update, settings)
 
 
-def _fit_norms(model, data, device):
+def _fit_norms(model, data, device, *, samples=4_000_000, seed=1):
     import torch
     from isaaclab_rl.supermimic.networks import state_difference
     from isaaclab_tasks.contrib.g1_tracking.tracking import unflatten_state
 
-    rng = np.random.default_rng(1)
-    with torch.no_grad():
-        for _ in range(4_000_000 // 100_000):
-            states, actions, configs = data.sample(100_000, 1, rng)
-            states, actions = torch.from_numpy(states).to(device), torch.from_numpy(actions).to(device)
-            first, second = unflatten_state(states[:, 0]), unflatten_state(states[:, 1])
-            theta = torch.as_tensor(data.theta, device=device)[torch.from_numpy(configs).to(device)]
-            model.in_norm.update(model.inputs(first, actions[:, 0], theta))
-            model.out_norm.update(state_difference(first, second))
+    fit_world_model_normalizers(
+        model,
+        data,
+        theta_for_configs=lambda configs: torch.as_tensor(data.theta, device=device)[
+            torch.from_numpy(configs).to(device)
+        ],
+        unflatten_state=unflatten_state,
+        state_difference=state_difference,
+        device=device,
+        samples=samples,
+        seed=seed,
+    )
 
 
-def _evaluation_sets(data, window):
-    rng, sets = np.random.default_rng(12345), {}
-    plan = {8: 16384, 1: 16384, 256: 1024, window: 16384 if window <= 8 else 1024}
-    for horizon, count in plan.items():
-        windows = data.windows(horizon, stride=max(horizon, 50))
-        if not len(windows):
-            raise ValueError(f"Test trajectories have no legal {horizon}-step evaluation windows")
-        pick = windows[rng.choice(len(windows), min(count, len(windows)), replace=False)]
-        sets[horizon] = (pick[:, 0], pick[:, 1], horizon)
-    return sets
+def _evaluation_sets(data, window, *, seed=12345):
+    return world_model_evaluation_sets(data, window, seed=seed)
 
 
 def _evaluate(model, data, sets, device, window, *, batch=4096):
@@ -158,30 +95,17 @@ def _evaluate(model, data, sets, device, window, *, batch=4096):
 
     from .model import rmse_parts
 
-    theta_all, result = torch.as_tensor(data.theta, device=device), {}
-    with torch.no_grad():
-        for trajectories, starts, horizon in sets.values():
-            sums, count = {}, 0
-            for lo in range(0, len(trajectories), batch):
-                states, actions, configs = data.gather(trajectories[lo : lo + batch], starts[lo : lo + batch], horizon)
-                states, actions = torch.from_numpy(states).to(device), torch.from_numpy(actions).to(device)
-                prediction = model.rollout(states[:, 0], actions, theta_all[torch.from_numpy(configs).to(device)])
-                if horizon == window:
-                    sums["loss"] = sums.get("loss", 0.0) + float(model.errors(prediction, states[:, 1:]).sum(1).sum())
-                for name, value in rmse_parts(prediction, states[:, 1:]).items():
-                    if horizon > 1:
-                        sums[f"{name}@{horizon}"] = sums.get(f"{name}@{horizon}", 0.0) + float(value.mean(1).sum())
-                        sums[f"{name}_end@{horizon}"] = sums.get(f"{name}_end@{horizon}", 0.0) + float(
-                            value[:, -1].sum()
-                        )
-                    else:
-                        sums[f"{name}@1"] = sums.get(f"{name}@1", 0.0) + float(value[:, 0].sum())
-                count += len(states)
-            for name, value in sums.items():
-                result[name] = value / count if name == "loss" else (value / count) ** 0.5
-    if not all(math.isfinite(value) for value in result.values()):
-        raise FloatingPointError("Nonfinite world-model evaluation")
-    return result
+    theta_all = torch.as_tensor(data.theta, device=device)
+    return evaluate_world_model(
+        model,
+        data,
+        sets,
+        theta_for_configs=lambda configs: theta_all[torch.from_numpy(configs).to(device)],
+        rmse_parts=rmse_parts,
+        device=device,
+        window=window,
+        batch=batch,
+    )
 
 
 def _training_shards(data, configs) -> list[Path]:
@@ -239,21 +163,42 @@ def _completed_baseline(checkpoint, corpus_sha256) -> dict:
     return receipt
 
 
-def train_world_model(data, configs, out, *, stage="baseline", init_checkpoint=None, device="cuda", settings=None):
+def train_world_model(
+    data,
+    configs,
+    out,
+    *,
+    stage="baseline",
+    init_checkpoint=None,
+    device="cuda",
+    settings=None,
+    floor_scale=0.1,
+    robot_profile=None,
+):
     """Train a baseline or continuation and publish its selected best checkpoint.
 
     Baseline: W32/B2048, Adam 2e-4 constant, evaluate every 1000 updates,
-    patience 5, 1% improvement, cap 39000, seed 0, four prefetch workers.
+    27000 optimizer updates, seed 0, four prefetch workers.
     Continuation: restore all weights/normalizers/floors, start fresh Adam 3e-5,
-    warm up 100 attempted updates then cosine to 0.1, cap 3200, evaluate every
-    400 updates, patience 9, one prefetch worker. Selection retains the best
-    measured full-state test loss, including the unchanged continuation parent.
+    warm up 100 updates then cosine to 0.1, 3000 optimizer updates, evaluate every
+    400 updates, one prefetch worker. Both stages default to fixed steps and fail
+    on nonfinite training. Selection retains the best measured full-state test
+    loss, including the unchanged continuation parent.
     """
     import torch
 
     from .model import PARAMETER_COUNT, ParamWorldModel, load_world_model
 
     effective = _settings(stage, settings)
+    if isinstance(floor_scale, bool) or not math.isfinite(floor_scale) or floor_scale <= 0:
+        raise ValueError("World-model error-floor scale must be finite and positive")
+    profile_identity = {}
+    if robot_profile is not None:
+        from examples.wm_calibration.config import profile_identity as identity
+
+        profile_identity = identity(robot_profile)
+        if robot_profile["robot"]["name"] != "g1":
+            raise ValueError("The G1 world-model trainer requires the G1 robot profile")
     if (stage == "continuation") != (init_checkpoint is not None):
         raise ValueError("Only continuation requires an initialization checkpoint")
     out = Path(out)
@@ -265,7 +210,7 @@ def train_world_model(data, configs, out, *, stage="baseline", init_checkpoint=N
     test = DenseTrajectories(shards, configs, splits=("test",))
     corpus = train.data_sha256
     corpus_sha = hashlib.sha256(json.dumps(corpus, sort_keys=True).encode()).hexdigest()
-    evaluation_sets = _evaluation_sets(test, effective["window"])
+    evaluation_sets = _evaluation_sets(test, effective["window"], seed=effective["eval_seed"])
     torch.manual_seed(effective["seed"])
     source = None
     if init_checkpoint is not None:
@@ -274,18 +219,22 @@ def train_world_model(data, configs, out, *, stage="baseline", init_checkpoint=N
         if parent.get("corpus_sha256") != corpus_sha or parent.get("stage") != "baseline":
             raise ValueError("Continuation requires a baseline trained on this exact corpus")
         model = load_world_model(init_checkpoint, device=device, freeze=False)
+        if not math.isclose(model.floor_scale, floor_scale, rel_tol=0, abs_tol=1e-12):
+            raise ValueError("Continuation must retain its baseline error-floor scale")
         source = {"sha256": sha256_file(init_checkpoint), "update": parent.get("update")}
     else:
-        model = ParamWorldModel().to(device)
-        _fit_norms(model, train, device)
-    parameters = list(model.trainable_parameters())
-    optimizer = torch.optim.Adam(parameters, lr=effective["lr"])
+        model = ParamWorldModel(floor_scale=floor_scale).to(device)
+        _fit_norms(model, train, device, samples=effective["norm_samples"], seed=effective["norm_seed"])
     out.mkdir(parents=True, exist_ok=True)
     lock = out / ".training.lock"
     lock.open("x").close()
     metadata = {
+        "robot_config": profile_identity,
         "stage": stage,
         "settings": effective,
+        "requested_updates": effective["max_updates"],
+        "fixed_steps": effective["fixed_steps"],
+        "early_stopping": not effective["fixed_steps"],
         "model_config": model.model_config(),
         "timing": train.timing.to_dict(),
         "window_seconds": effective["window"] * 0.002,
@@ -299,10 +248,8 @@ def train_world_model(data, configs, out, *, stage="baseline", init_checkpoint=N
     }
     write_json(out / "run.json", metadata)
     theta_all = torch.as_tensor(train.theta, device=device)
-    log, best, stale, skipped, update = [], math.inf, 0, 0, 0
-    started, feed, stop_reason = time.monotonic(), None, "update_budget"
 
-    def save_best(metrics, at_update):
+    def save_best(metrics, at_update, skipped):
         temporary = out / "best.pt.tmp"
         torch.save(
             {
@@ -322,85 +269,61 @@ def train_world_model(data, configs, out, *, stage="baseline", init_checkpoint=N
         )
         temporary.replace(out / "best.pt")
 
-    try:
-        if source:
-            model.eval()
-            initial = _evaluate(model, test, evaluation_sets, device, effective["window"])
-            best = initial["loss"]
-            save_best(initial, 0)
-            metadata["initial_metrics"] = initial
-            write_json(out / "run.json", metadata)
-        model.train()
-        feed = _Prefetch(
-            train,
-            effective["batch"],
-            effective["window"],
-            effective["seed"],
-            effective["prefetch_workers"],
-            pin=torch.device(device).type == "cuda",
-        )
-        while update < effective["max_updates"]:
-            multiplier = _lr_multiplier(update + 1, effective)
-            for group in optimizer.param_groups:
-                group["lr"] = effective["lr"] * multiplier
-            states, actions, config_ids = feed.next(device)
-            prediction = model.rollout(states[:, 0], actions, theta_all[config_ids])
-            loss = model.errors(prediction, states[:, 1:]).sum(1).mean()
-            optimizer.zero_grad(set_to_none=True)
-            loss.backward()
-            norm = torch.nn.utils.clip_grad_norm_(parameters, 1.0)
-            if torch.isfinite(norm) and torch.isfinite(loss):
-                optimizer.step()
-            else:
-                skipped += 1
-            update += 1
-            if update % 100 == 0:
-                print(json.dumps({"event": "progress", "update": update, "skipped_total": skipped}), flush=True)
-            if update % effective["eval_every"] != 0 and update != effective["max_updates"]:
-                continue
-            model.eval()
-            metrics = _evaluate(model, test, evaluation_sets, device, effective["window"])
-            model.train()
-            entry = {
-                "update": update,
-                "train_loss": float(loss.detach()),
-                "skipped_total": skipped,
-                "learning_rate": optimizer.param_groups[0]["lr"],
-                "lr_multiplier": multiplier,
-                "hours": (time.monotonic() - started) / 3600,
-                **metrics,
-            }
-            log.append(entry)
-            improved = metrics["loss"] < best * (1 - effective["min_improvement"])
-            if metrics["loss"] < best:
-                best = metrics["loss"]
-                save_best(metrics, update)
-            stale = 0 if improved else stale + 1
-            write_json(out / "log.json", log)
-            print(json.dumps(entry), flush=True)
-            if stale >= effective["patience"]:
-                stop_reason = "patience"
-                break
-    finally:
-        if feed is not None:
-            feed.close()
+    def initial_metrics(metrics):
+        metadata["initial_metrics"] = metrics
+        write_json(out / "run.json", metadata)
+
+    def record_history(log, entry):
+        write_json(out / "log.json", log)
+        print(json.dumps(entry), flush=True)
+
+    result = run_world_model_training(
+        model,
+        train,
+        theta_for_configs=lambda config_ids: theta_all[config_ids],
+        evaluate=lambda: _evaluate(
+            model, test, evaluation_sets, device, effective["window"], batch=effective["eval_batch"]
+        ),
+        save_checkpoint=save_best,
+        record_history=record_history,
+        settings=effective,
+        device=device,
+        initial_evaluation=bool(source),
+        on_initial=initial_metrics,
+        progress=lambda update, skipped: print(
+            json.dumps({"event": "progress", "update": update, "skipped_total": skipped}), flush=True
+        ),
+    )
+    log, best = result["log"], result["best_development_loss"]
+    update, skipped = result["attempted_updates"], result["skipped_total"]
+    optimizer_updates = result["optimizer_updates"]
+    stop_reason = result["stop_reason"]
     metadata.update(
-        completed_updates=update,
+        attempted_updates=update,
+        completed_updates=optimizer_updates,
+        optimizer_updates=optimizer_updates,
         skipped_total=skipped,
         stop_reason=stop_reason,
         converged_by_patience=stop_reason == "patience",
-        training_seconds=time.monotonic() - started,
+        training_seconds=result["training_seconds"],
         best_development_loss=best,
     )
     write_json(out / "run.json", metadata)
     if not (out / "best.pt").is_file() or not log or not math.isfinite(best):
         raise RuntimeError("No evaluated world-model checkpoint was completed")
     complete = {
+        "robot_config": profile_identity,
         "schema_version": 1,
+        "settings": effective,
         "kind": "g1_wm_training",
         "status": "complete",
         "stage": stage,
-        "completed_updates": update,
+        "requested_updates": result["requested_updates"],
+        "attempted_updates": update,
+        "completed_updates": optimizer_updates,
+        "optimizer_updates": optimizer_updates,
+        "fixed_steps": result["fixed_steps"],
+        "early_stopping": result["early_stopping"],
         "stop_reason": stop_reason,
         "timing": train.timing.to_dict(),
         "best_sha256": sha256_file(out / "best.pt"),

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import importlib.util
 import json
 import tempfile
@@ -18,6 +19,8 @@ import numpy as np
 
 from examples.g1_wm_calibration import calibration as recipe
 from newton_calibration import RunState
+
+implementation = importlib.import_module("newton_calibration._src.world_model")
 
 
 class _Fit:
@@ -32,7 +35,7 @@ def _sample(data, batch_size, window, rng):
 class TestWMCalibrationPolicy(unittest.TestCase):
     def test_optimizer_constructor_remains_json_serializable(self):
         """Keep heavy runtime objects outside the optimizer's preparation identity."""
-        optimizer = recipe._WMAdam("context", "output", recipe._settings(None))
+        optimizer = implementation._WMAdam("context", "output", implementation._settings(None))
         snapshot = json.loads(json.dumps(vars(optimizer), allow_nan=False))
         self.assertEqual(snapshot["settings"]["steps"], 800)
         self.assertEqual(snapshot["batch_size"], 1)
@@ -43,7 +46,7 @@ class TestWMCalibrationPolicy(unittest.TestCase):
         state = RunState()
         state.analysis_reports = {"identifiability": {"conclusive": False, "status": "not_assessed"}}
         state.best_candidate = {"objective": 0}
-        decision = recipe._WMDecision(max_trials=1, target=0)
+        decision = implementation._WMDecision(max_trials=1, target=0)
         request = {"purpose": "train", "count": 1, "episodes_per_trial": 1}
         self.assertEqual(decision.next_action(state.view(), request).action, "continue")
         self.assertFalse(state.analysis_reports["identifiability"]["conclusive"])
@@ -58,7 +61,7 @@ class TestWMCalibrationPolicy(unittest.TestCase):
         """Reject invalid or unknown optimizer settings before preparing work."""
         for overrides in ({"steps": 0}, {"steps": True}, {"seed": -1}, {"adam_betas": [0.9, 1]}, {"unknown": 1}):
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
-                recipe._settings(overrides)
+                implementation._settings(overrides)
 
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "the WM integration requires optional torch")
@@ -125,7 +128,7 @@ class TestWMCalibrationLifecycle(unittest.TestCase):
             self.assertFalse(receipt["candidate_accepted"])
             self.assertTrue(receipt["candidate_payload_verified"])
             self.assertTrue(all(not parameter.requires_grad for parameter in model.parameters()))
-            self.assertFalse(recipe._CONTEXTS)
+            self.assertFalse(implementation._CONTEXTS)
             last = np.load(output / "theta_last.npy", allow_pickle=False)
             best = np.load(output / "theta_best.npy", allow_pickle=False)
             self.assertTrue(np.all(last > 0.9))
