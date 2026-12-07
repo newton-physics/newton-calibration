@@ -17,9 +17,11 @@ flowchart TD
     Profile --> Adapter[Configured adapter module]
     Adapter --> G1[G1 example]
     Adapter --> GO2[GO2 example]
+    Adapter --> Franka[Franka FR3 example]
     Adapter --> Other[Another system adapter]
     G1 --> Case[Prepared model, observations, sampling and loss callbacks]
     GO2 --> Case
+    Franka --> Case
     Other --> Case
     Case --> Learning[Shared world-model learning]
     Learning --> Identification[Shared frozen-WM parameter identification]
@@ -37,6 +39,8 @@ uv run -m examples.wm_calibration.run run \
   --config examples/wm_calibration/configs/g1.json --dry-run
 uv run -m examples.wm_calibration.run run \
   --config examples/wm_calibration/configs/go2.json --dry-run
+uv run -m examples.wm_calibration.run run \
+  --config examples/wm_calibration/configs/franka.json --dry-run
 ```
 
 Dry runs print the actual selected-runtime commands without creating files or
@@ -56,14 +60,15 @@ done
 ```
 
 Supply the controller and assets required by the selected example. See the
-[G1 instructions](../examples/g1_wm_calibration/README.md) and
-[GO2 instructions](../examples/go2_wm_calibration/README.md). The scientific
+[G1 instructions](../examples/g1_wm_calibration/README.md),
+[GO2 instructions](../examples/go2_wm_calibration/README.md), and
+[Franka instructions](../examples/franka_wm_calibration/README.md). The scientific
 environment differs from the optional solver pin used by the sliding-box
 example; the base package dependency set stays unchanged.
 
-The two bundled profiles use the same numerical recipe:
+The three bundled profiles use the same numerical recipe:
 
-| Setting | G1 and GO2 |
+| Setting | G1, GO2 and Franka |
 | --- | --- |
 | Physics and recording | 2 ms / 500 Hz |
 | Controller | 20 ms / 50 Hz; ten fine steps per action |
@@ -88,6 +93,13 @@ body gyro, joint position, and joint velocity. Neither uses root pose or
 world linear velocity as a direct SysID target residual. Both examples still
 initialize model windows from complete simulated state. A different adapter
 can supply another state representation and observation objective.
+
+Franka uses the pinned Newton Franka Research 3 (FR3) asset with a fixed base
+and welded fingers: seven arm joints, state14, theta77, and a 14-channel
+encoder position/velocity loss divided by 14. Its complete initial state is
+onboard-observable. The internal joint PD controller tracks frozen multisine
+encoder targets; it requires no pretrained motion policy. Its fit, development
+and held-out trajectories use disjoint episode state footprints.
 
 ## Configuration and provenance
 

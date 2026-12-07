@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "timing": {
+    "physics_dt": 0.002,
+    "control_dt": 0.02
+  },
+  "identification": {
+    "steps": 800,
+    "batch_size": 512,
+    "window": 32,
+    "learning_rate": 0.01,
+    "adam_betas": [
+      0.9,
+      0.999
+    ],
+    "adam_epsilon": 1e-08,
+    "seed": 0,
+    "eval_every": 25
+  },
+  "world_model": {
+    "training": {
+      "window": 32,
+      "batch": 2048,
+      "lr": 0.0002,
+      "max_updates": 30000,
+      "fixed_steps": true,
+      "eval_every": 1000,
+      "patience": 5,
+      "min_improvement": 0.01,
+      "seed": 0,
+      "prefetch_workers": 4
+    },
+    "floor_scale": 0.1
+  },
+  "dataset": {
+    "count": 5,
+    "robots": [
+      0,
+      1,
+      2,
+      3,
+      4
+    ],
+    "train_offsets": [
+      0,
+      1,
+      2,
+      3
+    ],
+    "development_windows": 288
+  },
+  "evaluation": {
+    "window_control_steps": 256,
+    "score_control_steps": 100,
+    "rotations": 3
+  },
+  "paths": {
+    "workspace": "../../../workspace/franka-wm"
+  },
+  "runtime": {
+    "device": "cuda:0"
+  },
+  "robot": {
+    "name": "franka",
+    "joint_count": 7,
+    "state_dim": 14,
+    "parameter_dim": 77,
+    "sensor_channels": [
+      14,
+      14
+    ],
+    "loss_denominator": 14
+  },
+  "adapter": "examples.franka_wm_calibration.workflow",
+  "adapter_options": {
+    "smoke": false
+  }
+}
