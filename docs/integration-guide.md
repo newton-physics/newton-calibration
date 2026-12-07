@@ -48,6 +48,8 @@ See {py:class}`~newton_calibration.Asset`, {py:class}`~newton_calibration.Enviro
 
 The quickstart's `SlidingAsset` constructs a Newton model and `SolverXPBD` through their public APIs. The package's `newton_calibration.examples` module also exports NumPy-based `SlidingAsset` and `OscillatorAsset` demo adapters. The cable factory connects the measured cable study to its pinned solver. [Newton sliding adapter](../examples/box_friction_calibration/backend.py) · [NumPy demo exports](../newton_calibration/examples.py) · [Cable factory](../examples/cable_calibration/run.py)
 
+After validation, the lifecycle calls `Asset.stage_release(candidate_path, release_path)` on the reloaded candidate. The default copies the candidate file. File-backed assets can override the method to copy and verify dependent resources before acceptance.
+
 ## BatchEnvironment, Rollout, and Episode execute candidates
 
 See {py:class}`~newton_calibration.Rollout`, {py:class}`~newton_calibration.Episode`, and {py:class}`~newton_calibration.BatchEnvironment`.

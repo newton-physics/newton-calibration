@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -181,3 +182,14 @@ class Asset(ABC):
         loaded = copy.copy(self)
         loaded.baseline_parameters = immutable(data["parameters"])
         return loaded
+
+    def stage_release(self, candidate_path: str | os.PathLike[str], release_path: str | os.PathLike[str]) -> None:
+        """Copy a validated candidate to its release path, preserving its contents.
+
+        File-backed adapters may override this to also copy and verify dependent
+        resources. Raise on failure; the lifecycle must not accept an incomplete
+        release. This method stages local files, not a remote publication.
+        """
+        release_path = Path(release_path)
+        release_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(candidate_path, release_path)
