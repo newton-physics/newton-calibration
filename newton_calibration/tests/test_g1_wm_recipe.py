@@ -100,9 +100,8 @@ class TestG1WMRecipe(unittest.TestCase):
         self.assertEqual((args.steps, args.batch_size, args.window), (800, 512, 32))
         self.assertEqual((args.learning_rate, args.adam_betas, args.adam_epsilon), (0.01, [0.9, 0.999], 1e-8))
         self.assertEqual((args.seed, args.eval_every), (0, 25))
-        self.assertEqual((args.wm_baseline_updates, args.wm_continuation_updates), (27000, 3000))
-        for stage in ("baseline", "continuation"):
-            self.assertIs(arguments.world_model_settings(args, stage)["fixed_steps"], True)
+        self.assertEqual(args.wm_updates, 30000)
+        self.assertIs(arguments.world_model_settings(args)["fixed_steps"], True)
         self.assertEqual((args.window_control_steps, args.score_control_steps, args.rotations), (256, 100, 3))
         for options in (
             ["--physics-dt", "0.005"],

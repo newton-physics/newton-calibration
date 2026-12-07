@@ -46,13 +46,15 @@ The selected scientific dependencies are recorded in the
 The bundled GO2 and G1 profiles have identical timing, identification,
 world-model learning, and evaluation settings: 2 ms physics/recording,
 20 ms controls, W32/B512/Adam0.01/800 updates from Ideal, and the same
-baseline/continuation training recipe. Existing 5 ms / 200 Hz GO2 models or
+continuous 30,000-update WM training recipe. Existing 5 ms / 200 Hz GO2 models or
 recordings must be recollected and retrained for this profile; they are never
 relabeled or resampled by the import stage.
 
-WM training runs exactly 27,000 baseline plus 3,000 continuation updates;
-SysID runs exactly 800 updates. Early stopping is disabled in both bundled
-profiles. Invalid losses/gradients fail a fixed-budget stage.
+WM training runs one continuous stage of exactly 30,000 updates with a single
+Adam optimizer state, a constant learning rate of 2e−4, B2048/W32, evaluation
+every 1,000 updates, and four prefetch workers. SysID runs exactly 800 updates.
+Early stopping is disabled in both bundled profiles. Invalid losses/gradients
+fail a fixed-budget stage.
 
 GO2 intrinsic dimensions are:
 
@@ -75,8 +77,9 @@ commands are excluded from fitting.
 
 ## Artifacts and assessment
 
-Inputs and corpus metadata live under `inputs/`; WM stages under
-`weights/baseline` and `weights/continuation`; fixed splits under `manifests/`;
+Inputs and corpus metadata live under `inputs/`; the WM training stage under
+`weights/training`, with its selected checkpoint copied to
+`weights/world_model.pt`; fixed splits under `manifests/`;
 800-update fits under `fits/robot_N/`; physical replay under `evaluations/`.
 `reports/results.json` and `reports/index.html` record measured errors and coverage. The main candidate is
 always `theta_last.npy`; the development-best checkpoint is diagnostic.

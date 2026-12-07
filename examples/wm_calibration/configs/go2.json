@@ -18,31 +18,17 @@
     "eval_every": 25
   },
   "world_model": {
-    "baseline": {
+    "training": {
       "window": 32,
       "batch": 2048,
       "lr": 0.0002,
-      "max_updates": 27000,
+      "max_updates": 30000,
       "fixed_steps": true,
       "eval_every": 1000,
       "patience": 5,
       "min_improvement": 0.01,
       "seed": 0,
       "prefetch_workers": 4
-    },
-    "continuation": {
-      "window": 32,
-      "batch": 2048,
-      "lr": 3e-05,
-      "max_updates": 3000,
-      "fixed_steps": true,
-      "warmup_updates": 100,
-      "min_lr_ratio": 0.1,
-      "eval_every": 400,
-      "patience": 9,
-      "min_improvement": 0.01,
-      "seed": 0,
-      "prefetch_workers": 1
     },
     "floor_scale": 0.1
   },

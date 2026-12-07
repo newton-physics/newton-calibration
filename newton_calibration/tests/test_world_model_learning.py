@@ -387,8 +387,8 @@ class TestWorldModelLearning(unittest.TestCase):
         self.assertEqual(batch_sizes, [4096, 1])
         self.assertEqual(result, {"loss": 5.0, "state@2": math.sqrt(2.5), "state_end@2": 2.0})
 
-    def test_both_example_trainers_publish_toy_baseline_and_fresh_continuation(self):
-        """Exercise both adapters through shared training and verified completion artifacts."""
+    def test_both_example_trainers_complete_one_continuous_adam_run(self):
+        """Keep one Adam instance per adapter through the entire requested budget."""
         import torch
 
         from examples.g1_wm_calibration import wm_training as g1
@@ -439,18 +439,12 @@ class TestWorldModelLearning(unittest.TestCase):
             model.model_config = lambda: {"floor_scale": 0.1, "fixture": True}
             return model
 
-        def restore(checkpoint, *args, **kwargs):
-            model = model_factory()
-            model.load_state_dict(torch.load(checkpoint, weights_only=True)["model"])
-            return model
-
         def squared_parts(prediction, target):
             return {"state": (prediction - target).square().mean(-1)}
 
         fake_g1_model = SimpleNamespace(
             PARAMETER_COUNT=2,
             ParamWorldModel=model_factory,
-            load_world_model=restore,
             rmse_parts=squared_parts,
         )
 
@@ -475,26 +469,18 @@ class TestWorldModelLearning(unittest.TestCase):
                 patch.object(g1, "_training_shards", return_value=[]),
                 patch.object(g1, "DenseTrajectories", side_effect=lambda *args, **kwargs: Data()),
                 patch.object(g1, "_fit_norms") as normalizers,
+                patch.object(torch.optim, "Adam", wraps=torch.optim.Adam) as optimizer,
             ):
-                baseline = g1.train_world_model(
+                trained = g1.train_world_model(
                     "toy",
                     "configs",
-                    root / "g1-baseline",
+                    root / "g1-training",
                     device="cpu",
-                    settings=self._settings(norm_samples=3),
-                )
-                continued = g1.train_world_model(
-                    "toy",
-                    "configs",
-                    root / "g1-continuation",
-                    device="cpu",
-                    stage="continuation",
-                    init_checkpoint=root / "g1-baseline/best.pt",
                     settings=self._settings(norm_samples=3),
                 )
             self.assertEqual(normalizers.call_count, 1)
-            self.assertEqual(baseline["completed_updates"], 4)
-            self.assertEqual(continued["completed_updates"], 4)
+            self.assertEqual(optimizer.call_count, 1)
+            self.assertEqual(trained["completed_updates"], 4)
 
             profile = load_robot_profile(Path(__file__).parents[2] / "examples/wm_calibration/configs/go2.json")
             with (
@@ -502,35 +488,27 @@ class TestWorldModelLearning(unittest.TestCase):
                     go2, "Trajectories", side_effect=lambda *args, **kwargs: Data(True, int(args[1] != ("train",)))
                 ),
                 patch.object(go2, "ParamWorldModel", side_effect=model_factory),
-                patch.object(go2, "load_world_model", side_effect=restore),
                 patch.object(go2, "assert_model_timing"),
                 patch.object(go2, "fit_norms") as normalizers,
+                patch.object(torch.optim, "Adam", wraps=torch.optim.Adam) as optimizer,
                 patch.object(go2, "rmse_parts", side_effect=squared_parts),
                 patch.object(go2, "source_identity", return_value={"fixture": True}),
                 patch.object(go2, "runtime_signature", return_value={"device": "cpu"}),
                 redirect_stdout(StringIO()),
             ):
-                baseline = go2.train(
+                trained = go2.train(
                     data="toy",
-                    out=root / "go2-baseline",
+                    out=root / "go2-training",
                     profile=profile,
-                    smoke=True,
-                    overrides=self._settings(norm_samples=3),
-                )
-                continued = go2.train(
-                    data="toy",
-                    out=root / "go2-continuation",
-                    profile=profile,
-                    init_checkpoint=root / "go2-baseline/best.pt",
                     smoke=True,
                     overrides=self._settings(norm_samples=3),
                 )
             self.assertEqual(normalizers.call_count, 1)
+            self.assertEqual(optimizer.call_count, 1)
             self.assertEqual(normalizers.call_args.kwargs["seed"], 1)
-            self.assertEqual(baseline["completed_updates"], 4)
-            self.assertEqual(continued["completed_updates"], 4)
+            self.assertEqual(trained["completed_updates"], 4)
             for robot in ("g1", "go2"):
-                run = json.loads((root / f"{robot}-continuation/run.json").read_text())
+                run = json.loads((root / f"{robot}-training/run.json").read_text())
                 self.assertEqual(run["settings"]["norm_seed"], 1)
                 self.assertEqual(run["settings"]["eval_seed"], 12345)
                 self.assertEqual(run["settings"]["eval_batch"], 4096)
@@ -540,5 +518,6 @@ class TestWorldModelLearning(unittest.TestCase):
                 self.assertEqual(run["attempted_updates"], 4)
                 self.assertTrue(run["fixed_steps"])
                 self.assertFalse(run["early_stopping"])
-                self.assertIn("initial_metrics", run)
-                self.assertFalse((root / f"{robot}-continuation/.training.lock").exists())
+                self.assertEqual(run["settings"]["lr_schedule"], "constant")
+                self.assertEqual(run["settings"]["warmup_updates"], 0)
+                self.assertFalse((root / f"{robot}-training/.training.lock").exists())

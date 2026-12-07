@@ -45,7 +45,7 @@ _SCHEMA = {
     "robot": {"name", "joint_count", "state_dim", "parameter_dim", "sensor_channels", "loss_denominator"},
     "timing": {"physics_dt", "control_dt"},
     "identification": _IDENTIFICATION,
-    "world_model": {"baseline", "continuation", "floor_scale"},
+    "world_model": {"training", "floor_scale"},
     "dataset": {"count", "robots", "train_offsets", "development_windows", "heldout_clips"},
     "evaluation": {"window_control_steps", "score_control_steps", "rotations"},
     "paths": _PATHS,
@@ -66,31 +66,17 @@ _DEFAULTS = {
         "eval_every": 25,
     },
     "world_model": {
-        "baseline": {
+        "training": {
             "window": 32,
             "batch": 2048,
             "lr": 2e-4,
-            "max_updates": 27000,
+            "max_updates": 30000,
             "fixed_steps": True,
             "eval_every": 1000,
             "patience": 5,
             "min_improvement": 0.01,
             "seed": 0,
             "prefetch_workers": 4,
-        },
-        "continuation": {
-            "window": 32,
-            "batch": 2048,
-            "lr": 3e-5,
-            "max_updates": 3000,
-            "fixed_steps": True,
-            "warmup_updates": 100,
-            "min_lr_ratio": 0.1,
-            "eval_every": 400,
-            "patience": 9,
-            "min_improvement": 0.01,
-            "seed": 0,
-            "prefetch_workers": 1,
         },
         "floor_scale": 0.1,
     },
@@ -197,27 +183,21 @@ def validate_profile(profile: dict) -> None:
         )
     ):
         raise ValueError("identification.adam_betas must contain two finite values in [0, 1)")
-    for stage in ("baseline", "continuation"):
-        values = profile["world_model"][stage]
-        allowed = _WM | ({"warmup_updates", "min_lr_ratio"} if stage == "continuation" else set())
-        _keys(values, allowed, f"world_model.{stage}")
-        for key, value in values.items():
-            if key == "fixed_steps":
-                if not isinstance(value, bool):
-                    raise ValueError(f"world_model.{stage}.fixed_steps must be a boolean")
-                continue
-            _positive(
-                value,
-                f"world_model.{stage}.{key}",
-                integer=key not in {"lr", "min_improvement", "min_lr_ratio"},
-                zero=key in {"seed", "warmup_updates", "min_improvement", "min_lr_ratio"},
-            )
-        if values["min_improvement"] >= 1:
-            raise ValueError(f"world_model.{stage}.min_improvement must be less than 1")
-        if "min_lr_ratio" in values and values["min_lr_ratio"] > 1:
-            raise ValueError("world_model.continuation.min_lr_ratio cannot exceed 1")
-        if "warmup_updates" in values and values["warmup_updates"] >= values["max_updates"]:
-            raise ValueError("world_model.continuation.warmup_updates must be less than max_updates")
+    values = profile["world_model"]["training"]
+    _keys(values, _WM, "world_model.training")
+    for key, value in values.items():
+        if key == "fixed_steps":
+            if not isinstance(value, bool):
+                raise ValueError("world_model.training.fixed_steps must be a boolean")
+            continue
+        _positive(
+            value,
+            f"world_model.training.{key}",
+            integer=key not in {"lr", "min_improvement"},
+            zero=key in {"seed", "min_improvement"},
+        )
+    if values["min_improvement"] >= 1:
+        raise ValueError("world_model.training.min_improvement must be less than 1")
     _positive(profile["world_model"]["floor_scale"], "world_model.floor_scale")
     dataset = profile["dataset"]
     _positive(dataset["count"], "dataset.count", integer=True)
@@ -287,14 +267,12 @@ def profile_defaults(profile: dict) -> dict:
     result.update(profile["timing"], **profile["evaluation"], **profile["runtime"])
     result.update({key: Path(value) if value is not None else None for key, value in profile["paths"].items()})
     result["robots"] = list(profile["dataset"]["robots"])
-    baseline, continuation = (profile["world_model"][name] for name in ("baseline", "continuation"))
+    training = profile["world_model"]["training"]
     result.update(
-        wm_batch_size=baseline["batch"],
-        wm_window=baseline["window"],
-        wm_baseline_updates=baseline["max_updates"],
-        wm_baseline_lr=baseline["lr"],
-        wm_continuation_updates=continuation["max_updates"],
-        wm_continuation_lr=continuation["lr"],
+        wm_batch_size=training["batch"],
+        wm_window=training["window"],
+        wm_updates=training["max_updates"],
+        wm_lr=training["lr"],
     )
     return result
 
@@ -311,12 +289,11 @@ def effective_profile(args, profile: dict) -> dict:
         if value is not None:
             target = Path(value).expanduser()
             result["paths"][key] = str(target.absolute() if key == "runtime_python" else target.resolve())
-    for stage in ("baseline", "continuation"):
-        settings = result["world_model"][stage]
-        settings.update(max_updates=getattr(args, f"wm_{stage}_updates"), lr=getattr(args, f"wm_{stage}_lr"))
-        for option, key in (("wm_batch_size", "batch"), ("wm_window", "window"), ("seed", "seed")):
-            if option in getattr(args, "_profile_cli_options", ()):
-                settings[key] = getattr(args, option)
+    settings = result["world_model"]["training"]
+    settings.update(max_updates=args.wm_updates, lr=args.wm_lr)
+    for option, key in (("wm_batch_size", "batch"), ("wm_window", "window"), ("seed", "seed")):
+        if option in getattr(args, "_profile_cli_options", ()):
+            settings[key] = getattr(args, option)
     validate_profile(result)
     result["profile_sha256"] = _digest(result)
     return result

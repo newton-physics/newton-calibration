@@ -13,7 +13,7 @@ import numpy as np
 from examples.g1_wm_calibration.artifacts import sha256_file, write_json
 from examples.g1_wm_calibration.report import _evaluation, summarize
 from examples.g1_wm_calibration.simulation.evaluate import HELDOUT_CONTROL_STEPS, group_names
-from examples.g1_wm_calibration.wm_training import _completed_baseline, _training_shards
+from examples.g1_wm_calibration.wm_training import _training_shards
 
 
 class TestWMTrainingInputs(unittest.TestCase):
@@ -52,31 +52,6 @@ class TestWMTrainingInputs(unittest.TestCase):
             np.savez(configs, split=split[:-1])
             with self.assertRaisesRegex(ValueError, "1024 training and 64"):
                 _training_shards(root, configs)
-
-    def test_continuation_requires_a_completed_unchanged_baseline(self):
-        """Reject an aborted parent and any changed checkpoint or metadata."""
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            checkpoint = root / "best.pt"
-            checkpoint.write_bytes(b"model")
-            with self.assertRaises(FileNotFoundError):
-                _completed_baseline(checkpoint, "corpus")
-            write_json(root / "run.json", {})
-            write_json(root / "log.json", [])
-            receipt = {
-                "kind": "g1_wm_training",
-                "status": "complete",
-                "stage": "baseline",
-                "corpus_sha256": "corpus",
-                "best_sha256": sha256_file(checkpoint),
-                "run_sha256": sha256_file(root / "run.json"),
-                "log_sha256": sha256_file(root / "log.json"),
-            }
-            write_json(root / "complete.json", receipt)
-            self.assertEqual(_completed_baseline(checkpoint, "corpus"), receipt)
-            checkpoint.write_bytes(b"another model")
-            with self.assertRaisesRegex(ValueError, "verified best"):
-                _completed_baseline(checkpoint, "corpus")
 
 
 class TestWMReportIdentity(unittest.TestCase):

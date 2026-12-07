@@ -193,31 +193,26 @@ def prepare(args) -> dict:
 
 
 def train_wm(args) -> dict:
-    """Train the baseline and the selected continuation on the same four shards."""
+    """Train one continuous world model on the same four shards."""
     from .wm_training import train_world_model
 
     paths = layout(args)
     workspace = paths["workspace"]
-    result = {}
-    baseline = workspace / "weights/baseline"
-    for stage in ("baseline", "continuation"):
-        destination = workspace / f"weights/{stage}"
-        profile = getattr(args, "robot_profile", None)
-        options = {}
-        if profile is not None:
-            options = {"floor_scale": profile["world_model"]["floor_scale"], "robot_profile": profile}
-        result[stage] = train_world_model(
-            workspace / "data/wm",
-            paths["configs"],
-            destination,
-            stage=stage,
-            init_checkpoint=baseline / "best.pt" if stage == "continuation" else None,
-            device=args.device,
-            settings=world_model_settings(args, stage),
-            **options,
-        )
-    _copy_identical(workspace / "weights/continuation/best.pt", paths["model"])
-    return result
+    destination = workspace / "weights/training"
+    profile = getattr(args, "robot_profile", None)
+    options = {}
+    if profile is not None:
+        options = {"floor_scale": profile["world_model"]["floor_scale"], "robot_profile": profile}
+    result = train_world_model(
+        workspace / "data/wm",
+        paths["configs"],
+        destination,
+        device=args.device,
+        settings=world_model_settings(args),
+        **options,
+    )
+    _copy_identical(destination / "best.pt", paths["model"])
+    return {"training": result}
 
 
 def identify(args) -> dict:

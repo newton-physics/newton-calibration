@@ -12,8 +12,7 @@ CONTROL_DT = _shared.CONTROL_DT
 EVALUATION = _shared.EVALUATION
 IDENTIFICATION = _shared.IDENTIFICATION
 PHYSICS_DT = _shared.PHYSICS_DT
-WM_BASELINE = _shared.WM_BASELINE
-WM_CONTINUATION = _shared.WM_CONTINUATION
+WM_TRAINING = _shared.WM_TRAINING
 identification_settings = _shared.identification_settings
 world_model_settings = _shared.world_model_settings
 

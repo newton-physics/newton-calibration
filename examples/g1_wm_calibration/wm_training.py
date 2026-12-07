@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # ruff: noqa: PLC0415
 
-"""Train fixed-step baseline and continuation stages with a fresh Adam each.
+"""Train one continuous fixed-step stage with a single Adam optimizer state.
 
 World-model training uses all 70 state-difference channels. The sensor-only
 61-channel objective is confined to parameter identification.
@@ -22,20 +22,17 @@ from newton_calibration.world_model import (
     fit_world_model_normalizers,
     run_world_model_training,
     world_model_evaluation_sets,
-    world_model_learning_rate,
 )
 
-from .arguments import WM_BASELINE, WM_CONTINUATION
+from .arguments import WM_TRAINING
 from .artifacts import sha256_file, write_json
 from .data import DenseTrajectories
 
 __all__ = ["train_world_model"]
 
 
-def _settings(stage, overrides):
-    if stage not in ("baseline", "continuation"):
-        raise ValueError("Training stage must be baseline or continuation")
-    values = dict(WM_BASELINE if stage == "baseline" else WM_CONTINUATION)
+def _settings(overrides):
+    values = dict(WM_TRAINING)
     values.update({} if overrides is None else overrides if isinstance(overrides, dict) else vars(overrides))
     for name in ("window", "batch", "max_updates", "eval_every", "patience", "prefetch_workers"):
         value = values[name]
@@ -45,7 +42,6 @@ def _settings(stage, overrides):
         raise ValueError("Training learning rate must be finite and positive")
     if not 0 <= values["min_improvement"] < 1:
         raise ValueError("min_improvement must be in [0,1)")
-    values.setdefault("warmup_updates", 0)
     values.setdefault("fixed_steps", True)
     if not isinstance(values["fixed_steps"], bool):
         raise ValueError("fixed_steps must be a boolean")
@@ -53,18 +49,8 @@ def _settings(stage, overrides):
     values.setdefault("norm_seed", 1)
     values.setdefault("eval_seed", 12345)
     values.setdefault("eval_batch", 4096)
-    values.setdefault("min_lr_ratio", 0.1)
-    if not 0 <= values["warmup_updates"] < values["max_updates"]:
-        raise ValueError("warmup_updates must be smaller than max_updates")
-    if not 0 <= values["min_lr_ratio"] <= 1:
-        raise ValueError("min_lr_ratio must be in [0,1]")
-    # Only these two current recipes are exposed; their schedules are intrinsic.
-    values["lr_schedule"] = "constant" if stage == "baseline" else "cosine"
+    values["lr_schedule"] = "constant"
     return values
-
-
-def _lr_multiplier(update, settings):
-    return world_model_learning_rate(update, settings)
 
 
 def _fit_norms(model, data, device, *, samples=4_000_000, seed=1):
@@ -145,51 +131,28 @@ def _training_shards(data, configs) -> list[Path]:
     return shards
 
 
-def _completed_baseline(checkpoint, corpus_sha256) -> dict:
-    """Reject an intermediate checkpoint from an unfinished or changed baseline."""
-    checkpoint = Path(checkpoint)
-    receipt = json.loads((checkpoint.parent / "complete.json").read_text())
-    if (
-        receipt.get("kind") != "g1_wm_training"
-        or receipt.get("status") != "complete"
-        or receipt.get("stage") != "baseline"
-        or receipt.get("corpus_sha256") != corpus_sha256
-        or receipt.get("best_sha256") != sha256_file(checkpoint)
-    ):
-        raise ValueError("Continuation requires the completed baseline's verified best checkpoint")
-    for name in ("run", "log"):
-        if sha256_file(checkpoint.parent / f"{name}.json") != receipt.get(f"{name}_sha256"):
-            raise ValueError("Completed baseline metadata changed after training")
-    return receipt
-
-
 def train_world_model(
     data,
     configs,
     out,
     *,
-    stage="baseline",
-    init_checkpoint=None,
     device="cuda",
     settings=None,
     floor_scale=0.1,
     robot_profile=None,
 ):
-    """Train a baseline or continuation and publish its selected best checkpoint.
+    """Train one continuous stage and publish its selected best checkpoint.
 
-    Baseline: W32/B2048, Adam 2e-4 constant, evaluate every 1000 updates,
-    27000 optimizer updates, seed 0, four prefetch workers.
-    Continuation: restore all weights/normalizers/floors, start fresh Adam 3e-5,
-    warm up 100 updates then cosine to 0.1, 3000 optimizer updates, evaluate every
-    400 updates, one prefetch worker. Both stages default to fixed steps and fail
-    on nonfinite training. Selection retains the best measured full-state test
-    loss, including the unchanged continuation parent.
+    Use W32/B2048, constant Adam 2e-4, 30000 optimizer updates, evaluation every
+    1000 updates, seed 0, and four prefetch workers. Fixed-step training fails
+    on nonfinite losses or gradients. Selection retains the best measured
+    full-state test loss.
     """
     import torch
 
-    from .model import PARAMETER_COUNT, ParamWorldModel, load_world_model
+    from .model import PARAMETER_COUNT, ParamWorldModel
 
-    effective = _settings(stage, settings)
+    effective = _settings(settings)
     if isinstance(floor_scale, bool) or not math.isfinite(floor_scale) or floor_scale <= 0:
         raise ValueError("World-model error-floor scale must be finite and positive")
     profile_identity = {}
@@ -199,8 +162,6 @@ def train_world_model(
         profile_identity = identity(robot_profile)
         if robot_profile["robot"]["name"] != "g1":
             raise ValueError("The G1 world-model trainer requires the G1 robot profile")
-    if (stage == "continuation") != (init_checkpoint is not None):
-        raise ValueError("Only continuation requires an initialization checkpoint")
     out = Path(out)
     outputs = ("best.pt", "log.json", "run.json", "complete.json", ".training.lock")
     if any((out / name).exists() for name in outputs):
@@ -212,25 +173,14 @@ def train_world_model(
     corpus_sha = hashlib.sha256(json.dumps(corpus, sort_keys=True).encode()).hexdigest()
     evaluation_sets = _evaluation_sets(test, effective["window"], seed=effective["eval_seed"])
     torch.manual_seed(effective["seed"])
-    source = None
-    if init_checkpoint is not None:
-        _completed_baseline(init_checkpoint, corpus_sha)
-        parent = torch.load(init_checkpoint, map_location="cpu", weights_only=True)
-        if parent.get("corpus_sha256") != corpus_sha or parent.get("stage") != "baseline":
-            raise ValueError("Continuation requires a baseline trained on this exact corpus")
-        model = load_world_model(init_checkpoint, device=device, freeze=False)
-        if not math.isclose(model.floor_scale, floor_scale, rel_tol=0, abs_tol=1e-12):
-            raise ValueError("Continuation must retain its baseline error-floor scale")
-        source = {"sha256": sha256_file(init_checkpoint), "update": parent.get("update")}
-    else:
-        model = ParamWorldModel(floor_scale=floor_scale).to(device)
-        _fit_norms(model, train, device, samples=effective["norm_samples"], seed=effective["norm_seed"])
+    model = ParamWorldModel(floor_scale=floor_scale).to(device)
+    _fit_norms(model, train, device, samples=effective["norm_samples"], seed=effective["norm_seed"])
     out.mkdir(parents=True, exist_ok=True)
     lock = out / ".training.lock"
     lock.open("x").close()
     metadata = {
         "robot_config": profile_identity,
-        "stage": stage,
+        "stage": "training",
         "settings": effective,
         "requested_updates": effective["max_updates"],
         "fixed_steps": effective["fixed_steps"],
@@ -241,10 +191,9 @@ def train_world_model(
         "parameter_count": PARAMETER_COUNT,
         "corpus": corpus,
         "corpus_sha256": corpus_sha,
-        "init_checkpoint": source,
         "training_objective": "full_state70_mean_window_sum",
         "optimizer": "fresh_Adam",
-        "normalizer_source": "restored_parent" if source else "training_sample_4000000_seed1",
+        "normalizer_source": "training_sample_4000000_seed1",
     }
     write_json(out / "run.json", metadata)
     theta_all = torch.as_tensor(train.theta, device=device)
@@ -255,23 +204,18 @@ def train_world_model(
             {
                 "model": model.state_dict(),
                 "model_config": model.model_config(),
-                "stage": stage,
+                "stage": "training",
                 "timing": train.timing.to_dict(),
                 "corpus_sha256": corpus_sha,
                 "update": at_update,
                 "metrics": metrics,
                 "training_config": effective,
                 "parameter_count": PARAMETER_COUNT,
-                "init_checkpoint": source,
                 "skipped_total": skipped,
             },
             temporary,
         )
         temporary.replace(out / "best.pt")
-
-    def initial_metrics(metrics):
-        metadata["initial_metrics"] = metrics
-        write_json(out / "run.json", metadata)
 
     def record_history(log, entry):
         write_json(out / "log.json", log)
@@ -288,8 +232,6 @@ def train_world_model(
         record_history=record_history,
         settings=effective,
         device=device,
-        initial_evaluation=bool(source),
-        on_initial=initial_metrics,
         progress=lambda update, skipped: print(
             json.dumps({"event": "progress", "update": update, "skipped_total": skipped}), flush=True
         ),
@@ -317,7 +259,7 @@ def train_world_model(
         "settings": effective,
         "kind": "g1_wm_training",
         "status": "complete",
-        "stage": stage,
+        "stage": "training",
         "requested_updates": result["requested_updates"],
         "attempted_updates": update,
         "completed_updates": optimizer_updates,

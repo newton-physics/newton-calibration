@@ -3,13 +3,11 @@
 
 # ruff: noqa: PLC0415 -- Keep optional scientific imports at execution boundaries.
 
-"""Train a Go2 ParallelNeRD baseline/continuation on immutable fine-step data.
+"""Train one continuous Go2 ParallelNeRD on immutable fine-step data.
 
-Global B2048/W32; baseline Adam2e-4, 27000 updates, eval1000.
-Continuation restores all buffers/weights and starts fresh Adam3e-5 with
-100-update linear warmup and cosine through update3000, eval400. Fixed-step
-training fails on nonfinite updates and does not stop for patience. Selection
-uses normal fixed WM-development loss. Training runs on the selected device; data and profiles bind the checkpoint.
+Global B2048/W32; Adam 2e-4, 30000 updates, constant rate, eval1000.
+Fixed-step training fails on nonfinite updates and does not stop for patience.
+Selection uses fixed WM-development loss; data and profiles bind the checkpoint.
 """
 
 from __future__ import annotations
@@ -32,7 +30,7 @@ from newton_calibration.world_model import (
 
 from .data import Trajectories, atomic_json, runtime_signature, sha256_file, source_identity
 from .state import state_difference, unflatten_state
-from .wm import ParamWorldModel, assert_model_timing, load_world_model, rmse_parts
+from .wm import ParamWorldModel, assert_model_timing, rmse_parts
 
 
 def lr_multiplier(update, *, schedule, warmup_updates, max_updates, min_lr_ratio=0.1):
@@ -92,13 +90,11 @@ def evaluate(model, data, sets, device, *, batch=4096, loss_window=32):
     )
 
 
-def train(*, data, out, profile, device="cpu", seed=0, init_checkpoint=None, smoke=False, overrides=None):
-    """Train the baseline or continuation using the selected robot profile."""
+def train(*, data, out, profile, device="cpu", seed=0, smoke=False, overrides=None):
+    """Train the selected world model with one Adam state for the full budget."""
     from .params import DIM
 
-    continued = init_checkpoint is not None
-    phase = "continuation" if continued else "baseline"
-    settings = dict(profile["world_model"][phase])
+    settings = dict(profile["world_model"]["training"])
     common = profile["world_model"]
     defaults = {
         "batch": common.get("batch", common.get("global_batch", 2048)),
@@ -110,7 +106,7 @@ def train(*, data, out, profile, device="cpu", seed=0, init_checkpoint=None, smo
         "eval_seed": 12345,
         "min_improvement": 0.01,
         "min_lr_ratio": 0.1,
-        "prefetch_workers": 1 if continued else 4,
+        "prefetch_workers": 4,
         "seed": 0,
     }
     settings = {**defaults, **settings}
@@ -119,12 +115,12 @@ def train(*, data, out, profile, device="cpu", seed=0, init_checkpoint=None, smo
             raise ValueError("Training overrides require --smoke")
         settings.update({key: value for key, value in overrides.items() if value is not None})
     seed = int(settings.get("seed", seed))
-    cap = int(settings.get("max_updates", settings.get("updates", 3000 if continued else 27000)))
+    cap = int(settings.get("max_updates", settings.get("updates", 30000)))
     batch, window = int(settings["batch"]), int(settings["window"])
     every, patience = int(settings["eval_every"]), int(settings["patience"])
-    lr = float(settings.get("lr", settings.get("learning_rate", 3e-5 if continued else 2e-4)))
-    schedule = settings.get("lr_schedule", settings.get("schedule", "cosine" if continued else "constant"))
-    warmup = int(settings.get("warmup_updates", 100 if continued else 0))
+    lr = float(settings.get("lr", settings.get("learning_rate", 2e-4)))
+    schedule = "constant"
+    warmup = 0
     if (
         min(
             cap,
@@ -165,28 +161,13 @@ def train(*, data, out, profile, device="cpu", seed=0, init_checkpoint=None, smo
         raise ValueError("WM train/development configs must be nonempty and disjoint")
     if not smoke and (len(train_ids), len(dev_ids)) != (1024, 64):
         raise ValueError("Go2 WM requires 1024 train and 64 development configs")
-    source = None
-    if continued:
-        source_path = Path(init_checkpoint)
-        parent_path = source_path.parent / "complete.json"
-        parent = json.loads(parent_path.read_text())
-        if parent.get("status") != "complete" or parent.get("phase") != "baseline":
-            raise ValueError("Continuation requires a completed baseline")
-        if (
-            parent.get("best_sha256") != sha256_file(source_path)
-            or parent.get("data_corpus_sha256") != training.corpus_sha256
-        ):
-            raise ValueError("Baseline checkpoint/corpus binding mismatch")
-        model = load_world_model(source_path, device, **profile["timing"])
-        source = {"sha256": sha256_file(source_path), "receipt_sha256": sha256_file(parent_path)}
-    else:
-        model = ParamWorldModel(
-            theta_dim=DIM,
-            floor_scale=float(common.get("floor_scale", 0.1)),
-            physics_dt=training.physics_dt,
-            control_dt=training.control_dt,
-        ).to(device)
-        fit_norms(model, training, device, samples=int(settings["norm_samples"]), seed=int(settings["norm_seed"]))
+    model = ParamWorldModel(
+        theta_dim=DIM,
+        floor_scale=float(common.get("floor_scale", 0.1)),
+        physics_dt=training.physics_dt,
+        control_dt=training.control_dt,
+    ).to(device)
+    fit_norms(model, training, device, samples=int(settings["norm_samples"]), seed=int(settings["norm_seed"]))
     assert_model_timing(model, training)
     if model.floor_scale != float(common["floor_scale"]):
         raise ValueError("WM checkpoint output floor differs from selected robot profile")
@@ -204,7 +185,7 @@ def train(*, data, out, profile, device="cpu", seed=0, init_checkpoint=None, smo
     sets = evaluation_sets(development, window, seed=int(settings["eval_seed"]), smoke=smoke)
     metadata = {
         "morphology": "go2",
-        "phase": phase,
+        "phase": "training",
         "formal": not smoke,
         "settings": settings,
         "requested_updates": cap,
@@ -219,7 +200,7 @@ def train(*, data, out, profile, device="cpu", seed=0, init_checkpoint=None, smo
         "data_protocol_sha256": training.protocol_sha256,
         "source_identity": source_identity(),
         "runtime": runtime_signature(),
-        "initial_checkpoint": source,
+        "initial_checkpoint": None,
         "optimizer": {
             "name": "Adam",
             "fresh": True,
@@ -285,7 +266,6 @@ def train(*, data, out, profile, device="cpu", seed=0, init_checkpoint=None, smo
         record_history=record_history,
         settings=settings,
         device=device,
-        initial_evaluation=continued,
         on_initial=initial_metrics,
         sample_lock=True,
         progress=lambda update, skipped: print(
@@ -303,7 +283,7 @@ def train(*, data, out, profile, device="cpu", seed=0, init_checkpoint=None, smo
     receipt = {
         "status": "complete",
         "morphology": "go2",
-        "phase": phase,
+        "phase": "training",
         "formal": not smoke,
         **training.timing,
         "settings": settings,

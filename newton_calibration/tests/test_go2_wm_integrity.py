@@ -89,9 +89,10 @@ class TestGo2PrivateTargetIntegrity(unittest.TestCase):
             entropy.assert_called_once_with(128)
             protocol = json.loads((root / "protocol.json").read_text())
             self.assertNotIn("target_seed", protocol["parameter_family"])
-            for phase, updates in (("baseline", 27000), ("continuation", 3000)):
-                self.assertEqual(protocol["world_model"][phase]["max_updates"], updates)
-                self.assertIs(protocol["world_model"][phase]["fixed_steps"], True)
+            self.assertEqual(protocol["world_model"]["training"]["max_updates"], 30000)
+            self.assertIs(protocol["world_model"]["training"]["fixed_steps"], True)
+            self.assertNotIn("baseline", protocol["world_model"])
+            self.assertNotIn("continuation", protocol["world_model"])
             for path in root.rglob("*.json"):
                 if "private" not in path.relative_to(root).parts:
                     self.assertNotIn(str(private_seed), path.read_text())
@@ -144,69 +145,80 @@ class TestGo2FrozenSplitIntegrity(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "checkpoint and collector checks require optional torch")
 class TestGo2ArtifactIntegrity(unittest.TestCase):
-    def test_reuse_checks_run_hash_and_current_baseline_parent(self):
-        """Reject an edited run record or a continuation from another valid baseline."""
+    def test_train_uses_one_continuous_stage(self):
+        """Invoke training once with the full selected profile and publish its checkpoint."""
         from examples.go2_wm_calibration.workflow import _train
 
         profile = _profile()
-        for phase in ("baseline", "continuation"):
-            profile["world_model"][phase]["fixed_steps"] = True
+        receipt = {"status": "complete", "optimizer_updates": 30000}
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch("examples.go2_wm_calibration.training.train", return_value=receipt) as train,
+            patch("examples.go2_wm_calibration.workflow._copy_identical") as publish,
+        ):
+            root = Path(temporary)
+            args = SimpleNamespace(workspace=root, policy=None, model=None, assets=None, device="cpu")
+            self.assertEqual(_train(args, profile), {"training": receipt})
+            train.assert_called_once_with(
+                data=root / "inputs/wm_data",
+                out=root / "weights/training",
+                profile=profile,
+                device="cpu",
+            )
+            self.assertIs(train.call_args.kwargs["profile"], profile)
+            self.assertNotIn("init_checkpoint", train.call_args.kwargs)
+            publish.assert_called_once_with(root / "weights/training/best.pt", root / "weights/world_model.pt")
+
+    def test_reuse_checks_run_hash_fixed_budget_and_checkpoint_binding(self):
+        """Reject edited training records, incomplete updates, and changed checkpoints."""
+        from examples.go2_wm_calibration.workflow import _train
+
+        profile = _profile()
+        settings = profile["world_model"]["training"]
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             corpus = root / "inputs/wm_data/manifest.json"
             corpus.parent.mkdir(parents=True)
             corpus.write_text("frozen corpus fixture")
-            receipts = {}
-            for phase in ("baseline", "continuation"):
-                directory = root / "weights" / phase
-                directory.mkdir(parents=True)
-                (directory / "best.pt").write_bytes(phase.encode())
-                run = {
-                    "settings": profile["world_model"][phase],
-                    "initial_checkpoint": None
-                    if phase == "baseline"
-                    else {
-                        "sha256": sha256_file(root / "weights/baseline/best.pt"),
-                        "receipt_sha256": sha256_file(root / "weights/baseline/complete.json"),
-                    },
-                }
-                (directory / "run.json").write_text(json.dumps(run))
-                receipts[phase] = {
-                    "status": "complete",
-                    "best_sha256": sha256_file(directory / "best.pt"),
-                    "run_sha256": sha256_file(directory / "run.json"),
-                    "data_corpus_sha256": sha256_file(corpus),
-                    "fixed_steps": True,
-                    "early_stopping": False,
-                    **dict.fromkeys(
-                        ("requested_updates", "completed_updates", "optimizer_updates"),
-                        profile["world_model"][phase]["max_updates"],
-                    ),
-                }
-                (directory / "complete.json").write_text(json.dumps(receipts[phase]))
+            directory = root / "weights/training"
+            directory.mkdir(parents=True)
+            checkpoint = directory / "best.pt"
+            checkpoint.write_bytes(b"selected trained model")
+            run_path = directory / "run.json"
+            run_path.write_text(json.dumps({"settings": settings}))
+            receipt = {
+                "status": "complete",
+                "best_sha256": sha256_file(checkpoint),
+                "run_sha256": sha256_file(run_path),
+                "data_corpus_sha256": sha256_file(corpus),
+                "fixed_steps": True,
+                "early_stopping": False,
+                **dict.fromkeys(
+                    ("requested_updates", "completed_updates", "optimizer_updates"), settings["max_updates"]
+                ),
+            }
+            completion_path = directory / "complete.json"
+            completion_path.write_text(json.dumps(receipt))
             args = SimpleNamespace(workspace=root, policy=None, model=None, assets=None, device="cpu")
-            with patch(
-                "examples.go2_wm_calibration.wm.load_world_model", return_value=SimpleNamespace(floor_scale=0.1)
+            with (
+                patch("examples.go2_wm_calibration.training.train") as train,
+                patch("examples.go2_wm_calibration.wm.load_world_model", return_value=SimpleNamespace(floor_scale=0.1)),
             ):
-                self.assertEqual(set(_train(args, profile)), {"baseline", "continuation"})
-                run_path = root / "weights/continuation/run.json"
+                self.assertEqual(_train(args, profile), {"training": receipt})
+                train.assert_not_called()
                 original = run_path.read_bytes()
                 run_path.write_bytes(original + b" ")
                 with self.assertRaisesRegex(ValueError, "run.*binding"):
                     _train(args, profile)
                 run_path.write_bytes(original)
-                incomplete = copy.deepcopy(receipts["continuation"])
-                incomplete["completed_updates"] -= 1
-                completion_path = run_path.parent / "complete.json"
-                completion_path.write_text(json.dumps(incomplete))
-                with self.assertRaisesRegex(ValueError, "fixed update count"):
-                    _train(args, profile)
-                completion_path.write_text(json.dumps(receipts["continuation"]))
-                baseline = root / "weights/baseline/best.pt"
-                baseline.write_bytes(b"different valid selected baseline")
-                receipts["baseline"]["best_sha256"] = sha256_file(baseline)
-                (baseline.parent / "complete.json").write_text(json.dumps(receipts["baseline"]))
-                with self.assertRaisesRegex(ValueError, "continuation.*baseline"):
+                for name in ("requested_updates", "completed_updates", "optimizer_updates"):
+                    incomplete = {**receipt, name: settings["max_updates"] - 1}
+                    completion_path.write_text(json.dumps(incomplete))
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, "fixed update count"):
+                        _train(args, profile)
+                completion_path.write_text(json.dumps(receipt))
+                checkpoint.write_bytes(b"different selected model")
+                with self.assertRaisesRegex(ValueError, "completion/checkpoint binding"):
                     _train(args, profile)
 
     def test_standalone_evaluation_uses_prepared_profile_data_identity(self):

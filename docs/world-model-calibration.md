@@ -68,13 +68,14 @@ The two bundled profiles use the same numerical recipe:
 | Physics and recording | 2 ms / 500 Hz |
 | Controller | 20 ms / 50 Hz; ten fine steps per action |
 | SysID | Ideal → 800 Adam updates; W32, B512, lr 0.01, seed 0 |
-| WM baseline | W32, B2048, Adam 2e−4, exactly 27,000 updates, eval 1,000 |
-| WM continuation | Fresh Adam 3e−5, exactly 3,000 updates, warmup 100, cosine to 10%, eval 400 |
-| WM execution | Gradient clipping 1; floor scale 0.1; prefetch workers 4 then 1 |
+| WM training | W32, B2048, Adam 2e−4, exactly 30,000 continuous updates, eval 1,000 |
+| WM execution | One Adam state; constant learning rate; gradient clipping 1; floor scale 0.1; prefetch workers 4 |
 | Evaluation | First 100 of 256 controls for open replay; three closed-loop rotations |
 
-World-model training executes 30,000 successful updates in total. Both stages
-use `fixed_steps: true`, so development patience never stops them early.
+World-model training executes one continuous stage of 30,000 successful
+updates with a single Adam optimizer state. The stage uses `fixed_steps: true`,
+so development patience never stops it early. The selected checkpoint is
+published from `weights/training` to `weights/world_model.pt`.
 SysID executes exactly 800 successful updates. Nonfinite losses or gradients
 fail a fixed-budget stage explicitly instead of silently reducing its update
 count. The 30,000-update choice rounds the retained approximately three-hour
@@ -94,7 +95,9 @@ A profile declares `schema_version`, `adapter`, `robot`, `timing`,
 `identification`, `world_model`, `dataset`, `evaluation`, `paths`, and `runtime`.
 Optional `adapter_options` contains adapter-specific configuration. The shared
 loader validates common fields and calls the selected adapter's
-`validate_profile(profile)` for its own model and dataset contracts.
+`validate_profile(profile)` for its own model and dataset contracts. WM
+optimizer and update settings live under `world_model.training`; `--wm-updates`
+and `--wm-lr` override its update count and learning rate.
 
 Precedence is common defaults → adapter defaults → JSON values → explicit
 command-line options. Paths written in a JSON file resolve relative to that

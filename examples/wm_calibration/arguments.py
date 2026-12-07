@@ -23,31 +23,17 @@ IDENTIFICATION = {
     "seed": 0,
     "eval_every": 25,
 }
-WM_BASELINE = {
+WM_TRAINING = {
     "window": 32,
     "batch": 2048,
     "lr": 2e-4,
-    "max_updates": 27000,
+    "max_updates": 30000,
     "fixed_steps": True,
     "eval_every": 1000,
     "patience": 5,
     "min_improvement": 0.01,
     "seed": 0,
     "prefetch_workers": 4,
-}
-WM_CONTINUATION = {
-    "window": 32,
-    "batch": 2048,
-    "lr": 3e-5,
-    "max_updates": 3000,
-    "fixed_steps": True,
-    "warmup_updates": 100,
-    "min_lr_ratio": 0.1,
-    "eval_every": 400,
-    "patience": 9,
-    "min_improvement": 0.01,
-    "seed": 0,
-    "prefetch_workers": 1,
 }
 EVALUATION = {"window_control_steps": 256, "score_control_steps": 100, "rotations": 3}
 
@@ -146,12 +132,10 @@ def create_parser(*, default_config: Path | None = None, require_config: bool = 
     parser.add_argument("--adam-epsilon", type=float, default=IDENTIFICATION["adam_epsilon"])
     parser.add_argument("--seed", type=int, default=IDENTIFICATION["seed"])
     parser.add_argument("--eval-every", type=int, default=IDENTIFICATION["eval_every"])
-    parser.add_argument("--wm-batch-size", type=int, default=WM_BASELINE["batch"])
-    parser.add_argument("--wm-window", type=int, default=WM_BASELINE["window"])
-    parser.add_argument("--wm-baseline-updates", type=int, default=WM_BASELINE["max_updates"])
-    parser.add_argument("--wm-baseline-lr", type=float, default=WM_BASELINE["lr"])
-    parser.add_argument("--wm-continuation-updates", type=int, default=WM_CONTINUATION["max_updates"])
-    parser.add_argument("--wm-continuation-lr", type=float, default=WM_CONTINUATION["lr"])
+    parser.add_argument("--wm-batch-size", type=int, default=WM_TRAINING["batch"])
+    parser.add_argument("--wm-window", type=int, default=WM_TRAINING["window"])
+    parser.add_argument("--wm-updates", type=int, default=WM_TRAINING["max_updates"])
+    parser.add_argument("--wm-lr", type=float, default=WM_TRAINING["lr"])
     parser.add_argument("--window-control-steps", type=int, default=EVALUATION["window_control_steps"])
     parser.add_argument("--score-control-steps", type=int, default=EVALUATION["score_control_steps"])
     parser.add_argument("--rotations", type=int, default=EVALUATION["rotations"])
@@ -169,14 +153,13 @@ def validate_args(args, parser: argparse.ArgumentParser) -> None:
         "eval_every",
         "wm_batch_size",
         "wm_window",
-        "wm_baseline_updates",
-        "wm_continuation_updates",
+        "wm_updates",
         "window_control_steps",
         "score_control_steps",
     ):
         if getattr(args, name) <= 0:
             parser.error(f"--{name.replace('_', '-')} must be positive")
-    for name in ("learning_rate", "adam_epsilon", "wm_baseline_lr", "wm_continuation_lr"):
+    for name in ("learning_rate", "adam_epsilon", "wm_lr"):
         value = getattr(args, name)
         if not math.isfinite(value) or value <= 0:
             parser.error(f"--{name.replace('_', '-')} must be finite and positive")
@@ -197,13 +180,13 @@ def identification_settings(args) -> dict:
     return {name: getattr(args, name) for name in IDENTIFICATION}
 
 
-def world_model_settings(args, stage: str) -> dict:
-    """Return the selected baseline or continuation training arguments."""
+def world_model_settings(args) -> dict:
+    """Return the single continuous world-model training settings."""
     profile = getattr(args, "robot_profile", None)
     if profile:
-        return dict(profile["world_model"][stage])
-    result = dict(WM_BASELINE if stage == "baseline" else WM_CONTINUATION)
+        return dict(profile["world_model"]["training"])
+    result = dict(WM_TRAINING)
     result.update(batch=args.wm_batch_size, window=args.wm_window, seed=args.seed)
-    result["max_updates"] = getattr(args, f"wm_{stage}_updates")
-    result["lr"] = getattr(args, f"wm_{stage}_lr")
+    result["max_updates"] = args.wm_updates
+    result["lr"] = args.wm_lr
     return result

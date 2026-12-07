@@ -162,21 +162,21 @@ shards are rejected. Allow approximately 179 GiB for the uncompressed corpus
 plus one shard of temporary collection space. Target collection records all
 40 clips for each of the five target configurations.
 
-World-model training retains the selected network and two training stages:
+World-model training retains the selected network and trains one continuous
+stage with a single Adam optimizer state:
 
 | Stage | Batch / horizon | Learning rate | Evaluation / stopping |
 | --- | --- | --- | --- |
-| Baseline | 2048 / 32 | Adam 2e−4, constant | Exactly 27,000 updates; evaluate every 1,000 |
-| Continuation | 2048 / 32 | Fresh Adam 3e−5; warmup 100; cosine to 10% | Exactly 3,000 updates; evaluate every 400 |
+| Training | 2048 / 32 | Adam 2e−4, constant | Exactly 30,000 updates; evaluate every 1,000 |
 
-Both disable early stopping (`fixed_steps: true`) and require every requested
-optimizer update to succeed. They use seed 0, gradient clipping at 1, the full 70-channel WM training loss,
-and error-floor scale 0.1. Baseline prefetch uses four workers; continuation
-uses one. Continuation restores the completed baseline's selected checkpoint,
-normalizers, and error floors and verifies that the corpus is unchanged.
-Its best checkpoint is copied to `weights/world_model.pt`. A fresh training run
-produces its own recorded checksum; four-worker prefetch and simulator replay
-do not guarantee the retained checkpoint's bytes.
+The stage disables early stopping (`fixed_steps: true`) and requires every
+requested optimizer update to succeed. It uses seed 0, gradient clipping at 1,
+the full 70-channel WM training loss, error-floor scale 0.1, and four prefetch
+workers. Its optimizer state continues through all 30,000 updates without a
+stage boundary or reset. The selected checkpoint under `weights/training` is
+copied to `weights/world_model.pt`. A fresh training run produces its own
+recorded checksum; four-worker prefetch and simulator replay do not guarantee
+the retained checkpoint's bytes.
 
 ## Outputs and evaluation
 

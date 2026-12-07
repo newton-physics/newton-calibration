@@ -60,13 +60,11 @@ class TestWMRobotConfigs(unittest.TestCase):
             self.assertEqual(g1[key], go2[key], key)
         self.assertEqual(g1["timing"], {"physics_dt": 0.002, "control_dt": 0.02})
         self.assertEqual(g1["identification"], arguments.IDENTIFICATION)
-        self.assertEqual(g1["world_model"]["baseline"], arguments.WM_BASELINE)
-        self.assertEqual(g1["world_model"]["continuation"], arguments.WM_CONTINUATION)
+        self.assertEqual(set(g1["world_model"]), {"training", "floor_scale"})
+        self.assertEqual(g1["world_model"]["training"], arguments.WM_TRAINING)
         self.assertEqual(g1["identification"]["steps"], 800)
-        self.assertEqual(
-            [g1["world_model"][stage]["max_updates"] for stage in ("baseline", "continuation")], [27000, 3000]
-        )
-        self.assertTrue(all(g1["world_model"][stage]["fixed_steps"] for stage in ("baseline", "continuation")))
+        self.assertEqual(g1["world_model"]["training"]["max_updates"], 30000)
+        self.assertTrue(g1["world_model"]["training"]["fixed_steps"])
         self.assertEqual(g1["world_model"]["floor_scale"], 0.1)
         self.assertEqual(g1["evaluation"], arguments.EVALUATION)
         for profile, dimensions, channels in ((g1, (29, 71, 326), [61, 70]), (go2, (12, 37, 139), [27, 36])):
@@ -119,7 +117,7 @@ class TestWMRobotConfigs(unittest.TestCase):
                 {"paths": {"unknown": "value"}},
                 {"identification": {"adam_betas": [0.9, 1]}},
                 {"identification": {"learning_rate": float("nan")}},
-                {"world_model": {"baseline": {"prefetch_workers": -1}}},
+                {"world_model": {"training": {"prefetch_workers": -1}}},
                 {"unknown": True},
             ):
                 with self.subTest(overrides=overrides):
@@ -133,16 +131,16 @@ class TestWMRobotConfigs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             source = _profile_file(Path(temporary))
             args, profile = run.parse_args(["train-wm", "--config", str(source)])
-            self.assertEqual((args.wm_baseline_updates, args.wm_continuation_updates), (27000, 3000))
+            self.assertEqual(args.wm_updates, 30000)
             self.assertEqual(profile["identification"]["steps"], 800)
-            for stage in ("baseline", "continuation"):
+            for stage in ("training",):
                 self.assertIs(profile["world_model"][stage]["fixed_steps"], True)
 
     def test_world_model_fixed_step_flags_require_boolean_values(self):
         """Allow explicit compatibility mode and reject numeric or string flags."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for stage in ("baseline", "continuation"):
+            for stage in ("training",):
                 for value in (True, False):
                     with self.subTest(stage=stage, value=value):
                         profile = config.load_profile(_profile_file(root, world_model={stage: {"fixed_steps": value}}))
@@ -155,7 +153,7 @@ class TestWMRobotConfigs(unittest.TestCase):
         """Reject worker counts unsupported by the training prefetcher."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for stage in ("baseline", "continuation"):
+            for stage in ("training",):
                 profile = config.load_profile(_profile_file(root, world_model={stage: {"prefetch_workers": 1}}))
                 self.assertEqual(profile["world_model"][stage]["prefetch_workers"], 1)
                 for value in (0, -1, 1.5, True):
@@ -166,7 +164,7 @@ class TestWMRobotConfigs(unittest.TestCase):
         """Accept zero improvement tolerance and reject fractions at or above one."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for stage in ("baseline", "continuation"):
+            for stage in ("training",):
                 for value in (0, 0.99):
                     with self.subTest(stage=stage, value=value):
                         profile = config.load_profile(
@@ -177,36 +175,16 @@ class TestWMRobotConfigs(unittest.TestCase):
                     with self.subTest(stage=stage, value=value), self.assertRaisesRegex(ValueError, "min_improvement"):
                         config.load_profile(_profile_file(root, world_model={stage: {"min_improvement": value}}))
 
-    def test_continuation_warmup_precedes_final_update(self):
-        """Require continuation warmup to end before the fixed update budget."""
+    def test_world_model_requires_a_positive_single_stage_budget(self):
+        """Reject disabled or malformed update counts and obsolete split recipes."""
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            for value in (0, 2):
-                profile = config.load_profile(
-                    _profile_file(root, world_model={"continuation": {"max_updates": 3, "warmup_updates": value}})
-                )
-                self.assertEqual(profile["world_model"]["continuation"]["warmup_updates"], value)
-            for value in (3, 4):
-                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "warmup_updates"):
-                    config.load_profile(
-                        _profile_file(root, world_model={"continuation": {"max_updates": 3, "warmup_updates": value}})
-                    )
-            source = _profile_file(root)
-            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                run.parse_args(["train-wm", "--config", str(source), "--wm-continuation-updates", "100"])
-
-    def test_continuation_learning_rate_ratio_includes_both_endpoints(self):
-        """Allow the complete closed interval for continuation learning-rate ratios."""
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            for value in (0, 0.1, 1):
-                profile = config.load_profile(
-                    _profile_file(root, world_model={"continuation": {"min_lr_ratio": value}})
-                )
-                self.assertEqual(profile["world_model"]["continuation"]["min_lr_ratio"], value)
-            for value in (-0.1, 1.1, float("nan"), float("inf"), True):
-                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "min_lr_ratio"):
-                    config.load_profile(_profile_file(root, world_model={"continuation": {"min_lr_ratio": value}}))
+            for value in (0, -1, True, 1.5):
+                with self.subTest(value=value), self.assertRaisesRegex(ValueError, "max_updates"):
+                    config.load_profile(_profile_file(root, world_model={"training": {"max_updates": value}}))
+            for stage in ("baseline", "continuation"):
+                with self.subTest(stage=stage), self.assertRaisesRegex(ValueError, "Unknown world_model fields"):
+                    config.load_profile(_profile_file(root, world_model={stage: {"max_updates": 3000}}))
 
     def test_stage_specific_training_settings_survive_child_forwarding(self):
         """Preserve every per-stage setting and apply explicit shared CLI overrides."""
@@ -214,32 +192,30 @@ class TestWMRobotConfigs(unittest.TestCase):
             source = _profile_file(
                 Path(temporary),
                 world_model={
-                    "continuation": {
+                    "training": {
                         "batch": 123,
                         "patience": 6,
-                        "warmup_updates": 17,
+                        "eval_every": 9,
                         "prefetch_workers": 2,
                         "seed": 3,
                     },
-                    "baseline": {"eval_every": 9},
                 },
             )
             args, profile = run.parse_args(["train-wm", "--config", str(source)])
             command = run.stage_commands(args, "train-wm")[0]
             forwarded, forwarded_profile = run.parse_args(command[3:])
             self.assertEqual(forwarded_profile, profile)
-            settings = arguments.world_model_settings(forwarded, "continuation")
+            settings = arguments.world_model_settings(forwarded)
             self.assertEqual(
-                {key: settings[key] for key in ("batch", "patience", "warmup_updates", "prefetch_workers", "seed")},
-                {"batch": 123, "patience": 6, "warmup_updates": 17, "prefetch_workers": 2, "seed": 3},
+                {key: settings[key] for key in ("batch", "patience", "prefetch_workers", "seed")},
+                {"batch": 123, "patience": 6, "prefetch_workers": 2, "seed": 3},
             )
-            self.assertEqual(arguments.world_model_settings(forwarded, "baseline")["eval_every"], 9)
+            self.assertEqual(arguments.world_model_settings(forwarded)["eval_every"], 9)
             overridden, _ = run.parse_args(
                 ["train-wm", "--config", str(source), "--wm-batch-size", "31", "--seed", "5"]
             )
-            for stage in ("baseline", "continuation"):
-                self.assertEqual(arguments.world_model_settings(overridden, stage)["batch"], 31)
-                self.assertEqual(arguments.world_model_settings(overridden, stage)["seed"], 5)
+            self.assertEqual(arguments.world_model_settings(overridden)["batch"], 31)
+            self.assertEqual(arguments.world_model_settings(overridden)["seed"], 5)
 
     def test_interpreter_symlink_is_preserved_for_both_examples(self):
         """Keep the virtualenv executable spelling in profiles and subprocess commands."""
@@ -440,7 +416,7 @@ runpy.run_module('examples.wm_calibration.run', run_name='__main__')
             self.assertEqual(receipt["robot_profile"], config.profile_identity(profile))
 
     def test_g1_training_and_identification_receive_complete_profile(self):
-        """Pass per-stage settings, floor scale, and source identity to G1 execution."""
+        """Pass training settings, floor scale, and source identity to G1 execution."""
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary) / "g1.json"
             source.write_text(
@@ -448,21 +424,23 @@ runpy.run_module('examples.wm_calibration.run', run_name='__main__')
                     {
                         "adapter": "examples.g1_wm_calibration.adapter",
                         "paths": {"workspace": "result"},
-                        "world_model": {"floor_scale": 0.2, "continuation": {"prefetch_workers": 2, "patience": 7}},
+                        "world_model": {"floor_scale": 0.2, "training": {"prefetch_workers": 2, "patience": 7}},
                     }
                 )
             )
             args, profile = run.parse_args(["train-wm", "--config", str(source), "--robots", "0"])
             with (
                 patch.object(wm_training, "train_world_model", return_value={}) as train,
-                patch.object(stages, "_copy_identical"),
+                patch.object(stages, "_copy_identical") as publish,
             ):
                 stages.train_wm(args)
-            self.assertEqual(train.call_count, 2)
-            continuation = train.call_args.kwargs
-            self.assertEqual(continuation["settings"], profile["world_model"]["continuation"])
-            self.assertEqual(continuation["floor_scale"], 0.2)
-            self.assertEqual(continuation["robot_profile"], profile)
+            self.assertEqual(train.call_count, 1)
+            self.assertEqual(train.call_args.args[2], args.workspace / "weights/training")
+            publish.assert_called_once_with(args.workspace / "weights/training/best.pt", stages.layout(args)["model"])
+            training = train.call_args.kwargs
+            self.assertEqual(training["settings"], profile["world_model"]["training"])
+            self.assertEqual(training["floor_scale"], 0.2)
+            self.assertEqual(training["robot_profile"], profile)
             with patch.object(calibration, "identify", return_value={}) as fit:
                 stages.identify(args)
             self.assertEqual(fit.call_args.kwargs["robot_profile"], profile)

@@ -383,9 +383,9 @@ def prepare(args):
             "window": 32,
             "optimizer": "Adam",
             "floor_scale": 0.1,
-            "baseline": {
+            "training": {
                 "lr": 2e-4,
-                "max_updates": 27000,
+                "max_updates": 30000,
                 "fixed_steps": True,
                 "eval_every": 1000,
                 "patience": 5,
@@ -393,20 +393,6 @@ def prepare(args):
                 "min_improvement": 0.01,
                 "seed": 0,
                 "prefetch_workers": 4,
-            },
-            "continuation": {
-                "lr": 3e-5,
-                "max_updates": 3000,
-                "fixed_steps": True,
-                "eval_every": 400,
-                "patience": 9,
-                "warmup_updates": 100,
-                "lr_schedule": "cosine",
-                "fresh_optimizer": True,
-                "min_lr_ratio": 0.1,
-                "min_improvement": 0.01,
-                "seed": 0,
-                "prefetch_workers": 1,
             },
             "selection": "fixed WM development full-state rollout loss",
         },
@@ -458,8 +444,7 @@ def prepare(args):
         from examples.wm_calibration.config import profile_identity
 
         protocol["robot_profile"] = profile_identity(selected)
-        for phase in ("baseline", "continuation"):
-            protocol["world_model"][phase].update(selected["world_model"][phase])
+        protocol["world_model"]["training"].update(selected["world_model"]["training"])
         protocol["world_model"]["floor_scale"] = selected["world_model"]["floor_scale"]
         protocol["identification"].update(selected["identification"])
         protocol["identification"]["development_windows"] = selected["dataset"]["development_windows"]

@@ -505,62 +505,51 @@ def _prepare(args, profile):
 def _train(args, profile):
     from .training import train
 
-    paths, results = layout(args), {}
-    for phase in ("baseline", "continuation"):
-        destination = paths["workspace"] / "weights" / phase
-        complete = destination / "complete.json"
-        if complete.exists():
-            from .data import sha256_file
+    paths = layout(args)
+    destination = paths["workspace"] / "weights/training"
+    complete = destination / "complete.json"
+    if complete.exists():
+        from .data import sha256_file
 
-            previous = json.loads(complete.read_text())
-            if previous.get("status") != "complete" or previous.get("best_sha256") != sha256_file(
-                destination / "best.pt"
+        previous = json.loads(complete.read_text())
+        if previous.get("status") != "complete" or previous.get("best_sha256") != sha256_file(destination / "best.pt"):
+            raise ValueError("Existing WM completion/checkpoint binding is invalid")
+        run_path = destination / "run.json"
+        if previous.get("run_sha256") != sha256_file(run_path):
+            raise ValueError("Existing WM completion/run binding is invalid")
+        recorded_run = json.loads(run_path.read_text())
+        recorded = recorded_run["settings"]
+        if any(recorded.get(key) != value for key, value in profile["world_model"]["training"].items()):
+            raise ValueError("Existing WM run uses different selected training settings")
+        if profile["world_model"]["training"].get("fixed_steps", False):
+            updates = profile["world_model"]["training"]["max_updates"]
+            if (
+                previous.get("fixed_steps") is not True
+                or previous.get("early_stopping") is not False
+                or any(
+                    previous.get(key) != updates
+                    for key in ("requested_updates", "completed_updates", "optimizer_updates")
+                )
             ):
-                raise ValueError("Existing WM completion/checkpoint binding is invalid")
-            run_path = destination / "run.json"
-            if previous.get("run_sha256") != sha256_file(run_path):
-                raise ValueError("Existing WM completion/run binding is invalid")
-            recorded_run = json.loads(run_path.read_text())
-            recorded = recorded_run["settings"]
-            if any(recorded.get(key) != value for key, value in profile["world_model"][phase].items()):
-                raise ValueError("Existing WM run uses different selected training settings")
-            if profile["world_model"][phase].get("fixed_steps", False):
-                updates = profile["world_model"][phase]["max_updates"]
-                if (
-                    previous.get("fixed_steps") is not True
-                    or previous.get("early_stopping") is not False
-                    or any(
-                        previous.get(key) != updates
-                        for key in ("requested_updates", "completed_updates", "optimizer_updates")
-                    )
-                ):
-                    raise ValueError("Existing WM run did not complete the selected fixed update count")
-            if phase == "continuation":
-                source = recorded_run.get("initial_checkpoint")
-                baseline = paths["workspace"] / "weights/baseline"
-                if not isinstance(source, dict) or (
-                    source.get("sha256") != sha256_file(baseline / "best.pt")
-                    or source.get("receipt_sha256") != sha256_file(baseline / "complete.json")
-                ):
-                    raise ValueError("Existing WM continuation belongs to a different selected baseline")
-            from .wm import load_world_model
+                raise ValueError("Existing WM run did not complete the selected fixed update count")
+        from .wm import load_world_model
 
-            restored = load_world_model(destination / "best.pt", "cpu", **profile["timing"])
-            if restored.floor_scale != profile["world_model"]["floor_scale"]:
-                raise ValueError("Existing WM checkpoint uses a different output floor")
-            if previous.get("data_corpus_sha256") != sha256_file(paths["wm"] / "manifest.json"):
-                raise ValueError("Existing WM completion belongs to another corpus")
-            results[phase] = previous
-            continue
-        results[phase] = train(
+        restored = load_world_model(destination / "best.pt", "cpu", **profile["timing"])
+        if restored.floor_scale != profile["world_model"]["floor_scale"]:
+            raise ValueError("Existing WM checkpoint uses a different output floor")
+        if previous.get("data_corpus_sha256") != sha256_file(paths["wm"] / "manifest.json"):
+            raise ValueError("Existing WM completion belongs to another corpus")
+        result = previous
+    else:
+        result = train(
             data=paths["wm"],
             out=destination,
             profile=profile,
             device=args.device,
-            init_checkpoint=paths["workspace"] / "weights/baseline/best.pt" if phase == "continuation" else None,
         )
-    _copy_identical(paths["workspace"] / "weights/continuation/best.pt", paths["model"])
-    return results
+
+    _copy_identical(destination / "best.pt", paths["model"])
+    return {"training": result}
 
 
 def _identify(args, profile):

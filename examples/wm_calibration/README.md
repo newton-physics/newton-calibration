@@ -17,9 +17,9 @@ uv run -m examples.wm_calibration.run identify \
 ```
 
 Both profiles use 500 Hz observations, 2 ms physics, 50 Hz control, and the
-same WM training and 800-update SysID settings. Each example supplies its own
-parameter mapping, dimensions, sensor objective, data adapter, controller, and
-simulator. Models and recordings cannot be interchanged between robots or
+same continuous 30,000-update Adam WM training and 800-update SysID settings.
+Each example supplies its own parameter mapping, dimensions, sensor objective,
+data adapter, controller, and simulator. Models and recordings cannot be interchanged between robots or
 between 200 Hz and 500 Hz.
 
 See the [architecture and adapter guide](../../docs/world-model-calibration.md),
