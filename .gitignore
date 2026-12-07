@@ -16,3 +16,8 @@ docs/_build/
 docs/calibration/_generated/
 workspace/*
 !workspace/.gitkeep
+
+# G1 recordings, controller/model checkpoints, and generated simulation assets.
+examples/g1_wm_calibration/workspace/
+examples/g1_wm_calibration/.runtime-deps/
+MUJOCO_LOG.TXT

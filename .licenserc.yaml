@@ -24,6 +24,8 @@ header:
 
   # Local environments, build products, and run outputs are not project source.
   paths-ignore:
+    # The frozen G1 task retains its upstream BSD-3-Clause and MIT notices.
+    - "examples/g1_wm_calibration/runtime/source/**"
     - ".venv/**"
     - ".venv-tuning/**"
     - ".runtime-deps/**"

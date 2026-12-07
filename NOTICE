@@ -12,6 +12,14 @@ Source revisions and hashes are recorded alongside the patch.
 Archived cable observations, outputs and reports retain their provenance.
 Historical experimental results are not new validation results for this seed.
 
+The G1 world-model example retains a small Isaac Lab task/network overlay.
+Those files retain their BSD-3-Clause and SuperMimic MIT notices; the license
+texts are in examples/g1_wm_calibration/runtime/LICENSE and
+examples/g1_wm_calibration/runtime/docs/licenses/dependencies/.
+The example uses optional PyTorch (BSD-3-Clause), NVIDIA PhysicsNeMo
+(Apache-2.0), PhysicsNeMo Robotics (Apache-2.0), MuJoCo (Apache-2.0),
+Warp (Apache-2.0), and the Isaac Lab/Newton runtime under their own licenses.
+
 Project documentation is licensed under Creative Commons Attribution 4.0
 International; see LICENSE-DOCS. Bundled software example fixtures, including
 archived observations, outputs, reports, and solver adaptations, retain their

@@ -46,6 +46,7 @@ Continue with the **[step-by-step quickstart](docs/quickstart.md)** to inspect t
 |---|---|---|
 | Sliding box · Newton XPBD | Fit one physical parameter against analytical evidence, check numerical accuracy, and validate at a held-out initial speed | [Run and inspect](docs/quickstart.md) · [Source](examples/box_friction_calibration/) |
 | Measured cable · Newton VBD | Use static shapes and release motion to fit parameters, interpret residuals, and refine the model | [Calibration workflow](docs/calibration-guide.md) · [Case study](examples/cable_calibration/README.md) |
+| G1 · Frozen world model | Collect 500 Hz trajectories, train the selected ParallelNeRD model, identify physical parameters, and evaluate held-out physical replay | [Recipe and quick start](examples/g1_wm_calibration/README.md) |
 
 ### Cable release experiment
 

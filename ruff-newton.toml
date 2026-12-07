@@ -6,7 +6,7 @@ line-length = 120
 indent-width = 4
 target-version = "py311"
 # Preserve archived adapter snapshots and their recorded hashes.
-extend-exclude = ["examples/cable_calibration/backends"]
+extend-exclude = ["examples/cable_calibration/backends", "examples/g1_wm_calibration/runtime/source"]
 
 [lint]
 select = [

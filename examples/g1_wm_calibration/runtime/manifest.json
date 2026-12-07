@@ -1,0 +1,100 @@
+{
+  "isaaclab_revision": "f0a09abada1d10b142522e8ebe1ba8b2fe2483f7",
+  "newton_revision": "71eeba16a717d4dcf0b9dd7056a7b6f863054dc3",
+  "packages": {
+    "torch": {
+      "version": "2.11.0+cu130"
+    },
+    "warp-lang": {
+      "version": "1.17.0"
+    },
+    "newton": {
+      "version": "1.8.0.dev0"
+    },
+    "mujoco": {
+      "version": "3.15.0"
+    },
+    "mujoco-warp": {
+      "version": "3.15.0"
+    },
+    "numpy": {
+      "version": "2.5.1"
+    },
+    "nvidia-physicsnemo": {
+      "version": "2.1.1"
+    }
+  },
+  "physicsnemo_robotics": {
+    "version": "0.1.0.dev0",
+    "wheel_sha256": "b41217b5c5b76b74e88b86373dbd7938cc54a63117d867d60fc9d5b4be0feb3d",
+    "module_sha256": {
+      "physicsnemo_robotics/models/parallel_nerd/__init__.py": "a336c9fe8ff17001dc86604070690f179527d28cdd356c58bc1364eb4027558a",
+      "physicsnemo_robotics/models/parallel_nerd/_autotune.py": "5ca7635e5fa84b52dbd25d3340e3e8f7c9a3ecc8a17a92870c540976494b02bc",
+      "physicsnemo_robotics/models/parallel_nerd/_cute.py": "683ab3e0ff5a85645dce67b653a5294f5f941dcd3ea4d3ab0755415c717959be",
+      "physicsnemo_robotics/models/parallel_nerd/_cute_kernels.py": "95bdf94116a9766912943e31b700d7fde346c77a993971bb2c4efa6e2d03ec65",
+      "physicsnemo_robotics/models/parallel_nerd/_inference.py": "f03ca02ad2dc6cb34302b5d641fd5928f931ae4ca1890889e17bf470e2e300a9",
+      "physicsnemo_robotics/models/parallel_nerd/_prepared.py": "7926f9ee6f7c47f0f9f15406213547a34ff997389349e094ae581ad7ed399c11",
+      "physicsnemo_robotics/models/parallel_nerd/_state.py": "f15138ebdd0f5e111504b0d9b5db5aaa82c355c3e6ab880c9e3cc59df550a41d",
+      "physicsnemo_robotics/models/parallel_nerd/_triton.py": "6826694b4c9c9b753f7dfffd5b54118587a0a71062ee9deda5f2d27b648c7e4c",
+      "physicsnemo_robotics/models/parallel_nerd/model.py": "3d866a91556df3a9709b7dafc7255772d4183be80dddea1abe5f24f3560a3f60"
+    }
+  },
+  "files": {
+    "source/isaaclab_tasks/isaaclab_tasks/contrib/g1_tracking/tracking.py": {
+      "sha256": "fce54efdfed58cf2791c10c54085da0161e4c644351dc71900bd695df39b0d1b",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_tasks/isaaclab_tasks/contrib/g1_tracking/kinematics.py": {
+      "sha256": "70b29cbf24ac617845378e28cbeb47c095a631eff3892b08d0b63e0656e90aea",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_tasks/isaaclab_tasks/contrib/g1_tracking/g1_tracking_env_cfg.py": {
+      "sha256": "f52f14f2f6a268cf460113fc6f634cda4f65e956a4f16241b670e548fb37df82",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_tasks/isaaclab_tasks/contrib/g1_tracking/motion.py": {
+      "sha256": "1fce349a73637682b17e458247c2a0438930cfd438e8eca88d996b2e4ad910ec",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_tasks/isaaclab_tasks/contrib/g1_tracking/mdp.py": {
+      "sha256": "bc063a54adcd5a25242dd712ea44580279288bf80a8c6ec6292c98c35711e1f6",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_tasks/isaaclab_tasks/contrib/g1_tracking/__init__.py": {
+      "sha256": "dc2fba971f070f4295b5933928fc1aed4d47b238af45caec8b03733523adc00a",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_tasks/isaaclab_tasks/contrib/g1_tracking/terrain.py": {
+      "sha256": "89b18bdd5bef72ca2beb064b8daff71d94dfb8da0c6e895ce1e4b4a66156e7a9",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_tasks/isaaclab_tasks/contrib/g1_tracking/agents/rsl_rl_ppo_cfg.py": {
+      "sha256": "b42e4ebe6074bac3055fa09b6e26ad249bd05fff163e3e7e1b0fca6bbc66de0a",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_tasks/isaaclab_tasks/contrib/g1_tracking/agents/__init__.py": {
+      "sha256": "3be19bd191a2d8780967a91b0d6e6fe4c6d74ad8b54efef94c33f6c2ebd6078b",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_rl/isaaclab_rl/supermimic/__init__.py": {
+      "sha256": "9c27c693469ae3c07704954c13a8d65aba172913cb25825e7930c9ea2016d605",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_rl/isaaclab_rl/supermimic/networks.py": {
+      "sha256": "22bd476c0926c38e13ef1027a3544fb37655e01fb6ed5414be87f4bcd1ae6efa",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "source/isaaclab_rl/isaaclab_rl/supermimic/supermimic_cfg.py": {
+      "sha256": "e4efb56e9816ec3e1985ad909520e4eb722fa8bffe5a4c1f176e58c12829999d",
+      "license": "BSD-3-Clause AND MIT"
+    },
+    "LICENSE": {
+      "sha256": "932e8d7120d38062d68754314b8be64380bc8236eb012626f9c6c1353d6dc9df",
+      "license": "see file"
+    },
+    "docs/licenses/dependencies/supermimic-license.txt": {
+      "sha256": "e2cae9ced357038c7a3ae8b580d9afa6fea8e96c2cb1d703dadde48973d620ab",
+      "license": "see file"
+    }
+  }
+}
