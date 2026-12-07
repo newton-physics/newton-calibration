@@ -25,13 +25,11 @@ from newton_calibration import (
 
 from .backend import SlidingAsset
 
+REFERENCE_FRICTION = 0.35
 
-def main():
-    """Run the example and print its acceptance, stopping reason, and output paths."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--workspace", type=Path, default=Path("workspace/newton-sliding"))
-    args = parser.parse_args()
 
+def build_tuning(workspace: Path) -> Tuning:
+    """Assemble the calibration without simulating; ``Tuning.run()`` executes it."""
     parameters = Parameters([Parameter("friction", bounds=(0.05, 0.65), baseline=0.15)])
     asset = SlidingAsset(
         parameters.as_dict(parameters.baseline),
@@ -44,7 +42,7 @@ def main():
     }
     times = np.linspace(0.0, 1.0, 41)
     gravity = 9.81
-    reference_deceleration = 0.35 * gravity
+    reference_deceleration = REFERENCE_FRICTION * gravity
     experiments = []
     for experiment_id, setting in settings.items():
         speed = setting["initial_speed"]
@@ -63,7 +61,7 @@ def main():
     evidence = Evidence(
         train_data=experiments[:2],
         validation_data=experiments[2:],
-        sources={"kind": "analytical synthetic sliding trajectories", "reference_friction": 0.35},
+        sources={"kind": "analytical synthetic sliding trajectories", "reference_friction": REFERENCE_FRICTION},
     )
     template = Template(
         numeric_settings={
@@ -84,7 +82,7 @@ def main():
         precision_tolerance=0.0015 / (0.03 * np.sqrt(2 * len(times))),
         qualification_mode="refinement",
     )
-    tuning = Tuning(
+    return Tuning(
         evidence=evidence,
         asset=asset,
         evaluator=Evaluator(loss="squared_error", max_normalized_error=2.0),
@@ -101,9 +99,17 @@ def main():
         validator=Validator(max_objective=0.01, max_error=1.0 / 6.0),
         template=template,
         play=Play(),
-        workspace=args.workspace,
+        workspace=workspace,
     )
-    result = tuning.run()
+
+
+def main():
+    """Run the example and print its acceptance, stopping reason, and output paths."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workspace", type=Path, default=Path("workspace/newton-sliding"))
+    args = parser.parse_args()
+
+    result = build_tuning(args.workspace).run()
     print(result.acceptance)
     print(result.termination_reason)
     print(result.parameters)
