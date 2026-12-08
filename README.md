@@ -34,7 +34,7 @@ python -m pip install -e ".[newton]"
 python -m examples.box_friction_calibration.run --workspace workspace/newton-sliding
 ```
 
-The `newton` extra selects the tested Newton 1.6.0.dev0 revision and Warp 1.17.0 from `pyproject.toml`. The first run compiles Warp kernels. See the [setup and scope](examples/box_friction_calibration/README.md) for environment details.
+The `newton` extra selects the tested Newton 1.8.0 release revision and Warp 1.17.0 from `pyproject.toml`. The first run compiles Warp kernels. See the [setup and scope](examples/box_friction_calibration/README.md) for environment details.
 
 Expect `accepted` and a friction coefficient close to `0.35`. The command prints the run directory and accepted asset path. Open `result.json` for the outcome and `run_state.json` for the analysis and validation reports.
 
@@ -46,6 +46,7 @@ Continue with the **[step-by-step quickstart](docs/quickstart.md)** to inspect t
 |---|---|---|
 | Sliding box · Newton XPBD | Fit one physical parameter against analytical evidence, check numerical accuracy, and validate at a held-out initial speed | [Run and inspect](docs/quickstart.md) · [Source](examples/box_friction_calibration/) |
 | Measured cable · Newton VBD | Use static shapes and release motion to fit parameters, interpret residuals, and refine the model | [Calibration workflow](docs/calibration-guide.md) · [Case study](examples/cable_calibration/README.md) |
+| Static 3D cable · NumPy reference rod, Newton VBD check | Separate a network cable's rest curvature from its sag with the clamp-roll scan and twist bars, and compute its shape without gravity | [Case](examples/cable_3d_static/README.md) · [Source](examples/cable_3d_static/) |
 
 ### Cable release experiment
 

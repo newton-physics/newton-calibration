@@ -24,6 +24,8 @@ from .. import (
     Evidence,
     Experiment,
     GridSearch,
+    LevenbergMarquardt,
+    Optimizer,
     Parameter,
     Parameters,
     Play,
@@ -285,7 +287,15 @@ def make_tuning(
     )
     if optimizer is None:
         optimizer = "grid" if case == "sliding" else "cma_es"
-    strategy = GridSearch(levels=41, batch_size=32) if optimizer == "grid" else CMAES()
+    strategy: Optimizer
+    if optimizer == "grid":
+        strategy = GridSearch(levels=41, batch_size=32)
+    elif optimizer == "cma_es":
+        strategy = CMAES()
+    elif optimizer == "lm":
+        strategy = LevenbergMarquardt()
+    else:
+        raise ValueError(f"unknown optimizer {optimizer!r}; expected 'grid', 'cma_es' or 'lm'")
     return Tuning(
         evidence=Evidence(
             experiments[:-1],

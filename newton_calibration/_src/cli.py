@@ -19,7 +19,7 @@ def main() -> int:
     demo.add_argument("--case", choices=("oscillator", "sliding"), default="oscillator")
     demo.add_argument(
         "--optimizer",
-        choices=("grid", "cma_es"),
+        choices=("grid", "cma_es", "lm"),
         help="default: grid for sliding, cma_es for oscillator",
     )
     demo.add_argument(

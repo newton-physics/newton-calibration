@@ -1,0 +1,11 @@
+{
+  "source": "Provisional limits set by the case author after the exploratory analysis of the same takes (training: worst take 4.0 mm RMS and 9.1 mm maximum; 0.40 m prediction with the roll from the twist bars: worst take 25.4 mm RMS and 46.1 mm maximum), rounded up. They are not blind; review them before relying on the acceptance.",
+  "training": {
+    "take_point_rms_m": 0.006,
+    "take_max_point_error_m": 0.015
+  },
+  "validation": {
+    "take_point_rms_m": 0.03,
+    "take_max_point_error_m": 0.05
+  }
+}

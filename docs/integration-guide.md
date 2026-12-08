@@ -16,7 +16,7 @@ These interfaces apply to the version shown in the page header. Import core clas
 | Observations | [Evidence and Experiment](#evidence-and-experiment-store-observations) |
 | Search values and fixed conditions | [Parameters](#parameter-and-parameters-define-the-search-space), [Template](#template-fixes-a-runs-configuration) |
 | Simulation | [Asset, Environment, Trace](#asset-environment-and-trace-connect-the-simulator), [Rollout](#batchenvironment-rollout-and-episode-execute-candidates) |
-| Scoring, search, and stopping | [Evaluator](#evaluator-converts-trajectories-into-objectives-and-constraints), [Optimizer](#optimizer-gridsearch-and-cmaes-propose-candidates), [Decision](#decision-controls-budgets-and-stopping) |
+| Scoring, search, and stopping | [Evaluator](#evaluator-converts-trajectories-into-objectives-and-constraints), [Optimizer](#optimizer-gridsearch-cmaes-and-levenbergmarquardt-propose-candidates), [Decision](#decision-controls-budgets-and-stopping) |
 | Candidate checks and presentation | [Validator](#validator-checks-the-exported-candidate), [Play](#play-displays-saved-trajectories) |
 | Lifecycle and results | [Tuning](#tuning-assembles-members-and-returns-results), [analysis scope](#lifecycle-and-analysis-scope), [result files](#result-files) |
 
@@ -58,9 +58,15 @@ See `BatchedOscillatorAsset` for array-based batch execution. [Synthetic example
 
 See {py:class}`~newton_calibration.Evaluator`.
 
-## Optimizer, GridSearch, and CMAES propose candidates
+## Optimizer, GridSearch, CMAES, and LevenbergMarquardt propose candidates
 
-See {py:class}`~newton_calibration.Optimizer`, {py:class}`~newton_calibration.GridSearch`, {py:class}`~newton_calibration.CMAES`, and {py:class}`~newton_calibration.BatchResult`.
+See {py:class}`~newton_calibration.Optimizer`, {py:class}`~newton_calibration.GridSearch`, {py:class}`~newton_calibration.CMAES`, {py:class}`~newton_calibration.LevenbergMarquardt`, and {py:class}`~newton_calibration.BatchResult`.
+
+Choose by the shape of the problem. `GridSearch` maps a response over one or two parameters. `CMAES` searches globally and tolerates noise and several minima. `LevenbergMarquardt` uses the evaluator's features as least-squares residuals and needs `Evaluator(loss="squared_error")`. It suits smooth, deterministic simulations started near the solution, such as refining a calibration, and it usually needs far fewer evaluations there. It holds parameters that reach a bound on that bound, and it stops when a step no longer lowers the objective.
+
+By default, each LM iteration starts with `parameters.dimension + 1` candidates for finite differences. By default, the step batch tries the same number of damping values. For example, `LevenbergMarquardt(num_damping_candidates=4)` tries four damping values per step batch, regardless of the search dimension. Each phase needs enough budget for its full batch. `Rollout.worlds` controls how many candidates a batch environment simulates at once.
+
+For differentiable models, override `LevenbergMarquardt.residual_jacobian(result)` to return the derivative of the **weighted features** at the single scored base point. Rows follow `result.features[0]` and columns follow `result.parameter_values[0]` in physical units. LM applies the chain rule for linear, logarithmic, rotated and reduced search coordinates. Both modes use the same damping grid, bounds and acceptance test. Budget the base point and step candidates as usual. A provider's auxiliary forward and backward work adds wall time and memory outside the scored rollout count. The [Featherstone hinge](../examples/featherstone_hinge/README.md) shows a Warp Tape implementation and a three-way comparison.
 
 ## Decision controls budgets and stopping
 

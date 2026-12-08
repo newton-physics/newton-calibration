@@ -7,6 +7,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -21,6 +22,8 @@ jobs:
   cpu:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      EXPECTED_SKIPS: "newton_calibration.tests.test_newton_box_friction.*,newton_calibration.tests.test_featherstone_hinge.*"
     strategy:
       fail-fast: false
       matrix:
@@ -43,19 +46,20 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install CPU dependencies
-        run: uv sync --locked --python "${{ matrix.python }}" --extra cma --extra cable --extra dev
+        run: uv sync --locked --python "${{ matrix.python }}" --extra cma --extra cable --extra usd --extra dev
       - name: Repository checks
         run: uv run --no-sync pre-commit run --all-files
+      # Newton is not installed here; the newton job runs those tests. Any other skip fails.
       - name: Core behavior
         if: matrix.python != '3.12'
-        run: uv run --no-sync -m newton_calibration.tests
+        run: uv run --no-sync -m newton_calibration.tests --expect-skips "$EXPECTED_SKIPS"
       - name: Core behavior with coverage
         if: matrix.python == '3.12'
         env:
           # sys.monitoring coverage core: avoids settrace overhead in unmeasured code
           COVERAGE_CORE: "sysmon"
         run: |
-          uv run --no-sync -m coverage run -m newton_calibration.tests
+          uv run --no-sync -m coverage run -m newton_calibration.tests --expect-skips "$EXPECTED_SKIPS"
           uv run --no-sync -m coverage report
           uv run --no-sync -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
       - name: Write coverage XML
@@ -75,17 +79,103 @@ jobs:
         run: |
           uv run --no-sync newton-calibration demo --case sliding --optimizer grid --workspace "$RUNNER_TEMP/sliding"
           uv run --no-sync newton-calibration demo --case oscillator --optimizer cma_es --workspace "$RUNNER_TEMP/oscillator"
-      - name: Build package and check installed wheel
+          uv run --no-sync newton-calibration demo --case oscillator --optimizer lm --workspace "$RUNNER_TEMP/oscillator-lm"
+
+  # The wheel in an environment that holds only the declared core dependencies,
+  # used from outside the checkout.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
+        with:
+          version: "0.13.5"
+          prune-cache: true
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+        with:
+          python-version: "3.12"
+      - name: Build the wheel
+        run: uv build --wheel --out-dir "$RUNNER_TEMP/dist"
+      - name: Install the wheel with the locked core dependencies only
         run: |
-          uv build
-          uv pip uninstall newton-calibration
-          uv pip install --no-deps dist/*.whl
-          cd "$RUNNER_TEMP"
-          run="uv run --no-sync --project $GITHUB_WORKSPACE"
-          $run python -c "from newton_calibration import Template, Tuning"
-          $run newton-calibration demo --case sliding --optimizer grid --workspace "$RUNNER_TEMP/wheel-sliding"
-          $run python -m newton_calibration.migrate_asset "$GITHUB_WORKSPACE/newton_calibration/tests/fixtures/legacy-sliding-asset.json" migrated.json
-          $run python -c "from newton_calibration.examples import SlidingAsset; assert SlidingAsset({}).reload('migrated.json').baseline_parameters['friction'] == 0.35"
+          uv export --locked --no-emit-project --no-hashes --output-file "$RUNNER_TEMP/core-constraints.txt"
+          uv venv --python 3.12 "$RUNNER_TEMP/wheel-env"
+          uv pip install --python "$RUNNER_TEMP/wheel-env/bin/python" \
+            --constraints "$RUNNER_TEMP/core-constraints.txt" "$RUNNER_TEMP"/dist/*.whl
+          uv pip list --python "$RUNNER_TEMP/wheel-env/bin/python"
+      - name: Use the installed package outside the checkout
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/wheel-env/bin/python" "$GITHUB_WORKSPACE/scripts/ci/installed_package.py" \
+            --legacy-asset "$GITHUB_WORKSPACE/newton_calibration/tests/fixtures/legacy-sliding-asset.json" \
+            --workspace "$RUNNER_TEMP/wheel-workspace"
+
+  # A real Newton simulation with the Newton and Warp versions of the newton extra.
+  newton:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
+        with:
+          version: "0.13.5"
+          prune-cache: true
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+        with:
+          python-version: "3.12"
+      - name: Install the pinned Newton runtime
+        run: uv sync --locked --python 3.12 --extra newton
+      - name: Require the pinned Newton revision and Warp version
+        run: |
+          records="$RUNNER_TEMP/newton-records"
+          mkdir -p "$records"
+          # The tests keep their run records here so that the upload step finds them.
+          echo "NEWTON_CALIBRATION_TEST_WORKSPACE=$records" >> "$GITHUB_ENV"
+          uv run --no-sync python scripts/ci/newton_runtime.py --expect-pinned --output "$records/runtime.json"
+      - name: XPBD box-friction calibration (CPU, float32)
+        run: uv run --no-sync -m newton_calibration.tests -k test_newton_box_friction --expect-skips ""
+      - name: Featherstone hinge LM calibration and Jacobian (CPU, float32)
+        run: uv run --no-sync -m newton_calibration.tests -k test_featherstone_hinge --expect-skips ""
+      - name: Upload the runtime report and run records
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: newton-records
+          path: ${{ runner.temp }}/newton-records
+          retention-days: 14
+          if-no-files-found: error
+
+  # The one check that branch rules require: jobs can be added above without
+  # changing the rules. A skipped or cancelled job counts as a failure.
+  all-checks:
+    if: ${{ always() }}
+    needs: [cpu, package, newton]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every job to succeed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS"
+          python3 -c 'import json, os, sys; sys.exit(any(job["result"] != "success" for job in json.loads(os.environ["RESULTS"]).values()))'
 
   codecov-upload:
     name: Upload coverage to Codecov

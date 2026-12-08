@@ -215,3 +215,327 @@ class CMAES(Optimizer):
     def checkpoint(self) -> bytes:
         """Return the pickled ``cma`` strategy. ``Tuning`` saves it after each batch."""
         return self._strategy.pickle_dumps()
+
+
+_BOUND_MARGIN = 1.0e-13  # physical units; Parameters.check_bounds allows 1e-12 of round-off
+
+
+class LevenbergMarquardt(Optimizer):
+    """``LevenbergMarquardt`` is a bounded least-squares search for smooth, deterministic
+    problems. It minimizes ``|f(x)|^2`` over the search box, where ``f`` are the evaluator's
+    ``features``; this requires the ``squared_error`` loss, whose objective is the sum of squared
+    features, and ``tell()`` raises otherwise. Constraints do not steer the search.
+
+    Each iteration uses two complete batches:
+
+    1. Jacobian batch: the current point and one forward-difference probe per search coordinate,
+       or a backward one where the forward probe would leave the parameter bounds. If both leave
+       them, the probe is shortened; a coordinate with no feasible probe is blocked for that
+       iteration and does not move. A subclass implementing :meth:`residual_jacobian` only
+       evaluates the current point in this phase.
+    2. Step batch: Marquardt steps ``(J^T J + lambda diag(J^T J)) d = -J^T f`` for a geometric
+       grid of ``num_damping_candidates`` damping values (default: ``dimension + 1``).
+       A physical parameter or search coordinate on one of its bounds that a
+       step would push outward is held exactly on that bound (an active set), and the step is
+       solved in the remaining directions; without this, one parameter on a bound would cut every
+       step to zero length. Steps are then shortened by bisection until they decode inside the
+       physical bounds, keeping a margin of 1e-13 inside them.
+
+    The best step replaces the current point if it lowers the objective by at least
+    ``min_relative_decrease``; otherwise ``diagnostics()["exhausted"]`` becomes true and
+    ``Decision`` stops the search. A failed evaluation of the current point or of a probe raises,
+    because the Jacobian would be incomplete. If only timeouts interrupted this batch, the
+    optimizer leaves the current point unchanged for the next budget decision. Failed step
+    candidates are skipped. The search draws
+    no random numbers. It finds a local minimum near the baseline; use ``CMAES`` or ``GridSearch``
+    when the start is far from the solution or the objective has several minima.
+    """
+
+    full_batch = True
+
+    def __init__(
+        self,
+        *,
+        step: float = 1.0e-3,
+        lambda_range: tuple[float, float] = (1.0e-6, 1.0e3),
+        min_relative_decrease: float = 1.0e-6,
+        num_damping_candidates: int | None = None,
+    ) -> None:
+        """Initialize the Levenberg-Marquardt search.
+
+        Args:
+            step: Finite-difference probe length in normalized search coordinates,
+                ``0 < step < 0.5``. Defaults to ``1e-3``.
+            lambda_range: Smallest and largest relative damping of the step batch,
+                ``0 < low < high``; the batch spans them geometrically. Defaults to
+                ``(1e-6, 1e3)``.
+            min_relative_decrease: Relative objective decrease that a step must reach to be
+                accepted, ``0 <= value < 1``. Defaults to ``1e-6``.
+            num_damping_candidates: Number of damping values per step batch. Defaults to
+                ``dimension + 1``. A single candidate uses the lower end of ``lambda_range``.
+        """
+        super().__init__(batch_size=2, seed=0)
+        low, high = lambda_range
+        if not 0 < step < 0.5:
+            raise ValueError("Levenberg-Marquardt step must satisfy 0 < step < 0.5")
+        if not 0 < low < high:
+            raise ValueError("Levenberg-Marquardt lambda_range must satisfy 0 < low < high")
+        if not 0 <= min_relative_decrease < 1:
+            raise ValueError("Levenberg-Marquardt min_relative_decrease must satisfy 0 <= value < 1")
+        if num_damping_candidates is not None and (
+            isinstance(num_damping_candidates, bool)
+            or not isinstance(num_damping_candidates, int)
+            or num_damping_candidates < 1
+        ):
+            raise ValueError("num_damping_candidates must be a positive integer")
+        self.step = float(step)
+        self.lambda_range = (float(low), float(high))
+        self.min_relative_decrease = float(min_relative_decrease)
+        self.num_damping_candidates = num_damping_candidates
+
+    def residual_jacobian(self, result: BatchResult) -> np.ndarray:
+        """Optionally supply derivatives of the scored residuals at one valid training candidate.
+
+        Override this method to use a differentiable simulator, e.g. a Warp Tape. Return
+        a finite matrix with one row per entry of ``result.features[0]`` (same order, masks
+        and weights) and one column per physical parameter in ``result.parameter_values[0]``.
+        LM converts it into the current search coordinates, including log and reduced spaces.
+        The default implementation selects batched finite differences and is never called.
+        """
+        raise NotImplementedError
+
+    def initialize(self, parameters: Parameters) -> None:
+        """Start at the encoded baseline and set the batch sizes for both phases."""
+        super().initialize(parameters)
+        self._provided_jacobian = type(self).residual_jacobian is not LevenbergMarquardt.residual_jacobian
+        self._jacobian_batch_size = 1 if self._provided_jacobian else self.dimension + 1
+        self.batch_size = self._jacobian_batch_size
+        self.lambdas = np.geomspace(*self.lambda_range, self.num_damping_candidates or (self.dimension + 1))
+        self.x = np.clip(np.asarray(self.initial, dtype=np.float64), 0.0, 1.0)
+        self.f = None
+        self.jacobian = None
+        self.phase = "jacobian"
+        self.exhausted = False
+        self.iterations = 0
+        self.last = {}
+        self._rows = None
+        self._space = parameters
+        if not self._feasible(self.x[None])[0]:
+            raise ValueError("the initial point decodes outside the parameter bounds")
+        # Normalized physical coordinates are affine in the search coordinates: u = origin + x @ map.
+        self._origin = self._normalized(np.zeros(self.dimension))
+        self._map = self._normalized(np.eye(self.dimension)) - self._origin
+        if not np.allclose(self._normalized(self.x), self._origin + self.x @ self._map, atol=1e-9, rtol=0.0):
+            raise ValueError("normalized physical parameters are not affine in the search coordinates")
+
+    def _feasible(self, rows: np.ndarray) -> np.ndarray:
+        values = np.asarray(self._space.decode(np.asarray(rows)), dtype=np.float64)
+        bounds = np.asarray(self._space.bounds, dtype=np.float64)
+        inside = (values >= bounds[:, 0] - _BOUND_MARGIN).all(axis=-1) & (values <= bounds[:, 1] + _BOUND_MARGIN).all(
+            axis=-1
+        )
+        return np.asarray(self._space.check_bounds(values), dtype=bool) & inside
+
+    def _normalized(self, rows: np.ndarray) -> np.ndarray:
+        return np.asarray(self._space.to_normalized(self._space.decode(np.asarray(rows))), dtype=np.float64)
+
+    def _active_step(
+        self, jtj: np.ndarray, grad: np.ndarray, damping: np.ndarray, tol: float = 1.0e-9
+    ) -> tuple[np.ndarray, list[int]]:
+        """Marquardt step with the bounds it would cross from the current point held.
+
+        A physical parameter or search coordinate within ``tol`` of a bound, in normalized
+        units, joins the active set when the step moves it outward. Each active row is an
+        equality that puts that coordinate exactly on its bound; the step is the minimum-norm
+        solution of those equalities plus the Marquardt step in their null space. Returns the
+        step and the indices of the held physical parameters.
+        """
+        n = self.dimension
+        u = self._normalized(self.x[None])[0]
+        rows, rhs, held, held_box = [], [], set(), set()
+        a = jtj + damping
+        for _ in range(n + len(u) + 1):
+            if rows:
+                c, r = np.array(rows), np.array(rhs)
+                _, sv, vt = np.linalg.svd(c)
+                rank = int(np.sum(sv > 1e-12 * max(1.0, sv[0])))
+                basis = vt[rank:].T
+                particular = np.linalg.lstsq(c, r, rcond=None)[0]
+            else:
+                basis, particular = np.eye(n), np.zeros(n)
+            delta = particular
+            if basis.shape[1]:
+                reduced = basis.T @ a @ basis
+                delta = particular + basis @ np.linalg.solve(reduced, -(basis.T @ (grad + a @ particular)))
+            du = delta @ self._map
+            new_p = [j for j in np.flatnonzero(((u <= tol) & (du < 0)) | ((u >= 1 - tol) & (du > 0))) if j not in held]
+            new_x = [
+                i
+                for i in np.flatnonzero(((self.x <= tol) & (delta < 0)) | ((self.x >= 1 - tol) & (delta > 0)))
+                if i not in held_box
+            ]
+            if not new_p and not new_x:
+                return delta, sorted(held)
+            for j in new_p:
+                held.add(int(j))
+                rows.append(self._map[:, j])
+                rhs.append((0.0 if du[j] < 0 else 1.0) - u[j])
+            for i in new_x:
+                held_box.add(int(i))
+                rows.append(np.eye(n)[i])
+                rhs.append((0.0 if delta[i] < 0 else 1.0) - self.x[i])
+        raise RuntimeError("the active-set step did not settle within the coordinate count")
+
+    def _probe(self, i: int, min_step: float = 1.0e-8) -> float:
+        """Signed probe length along search coordinate ``i`` that stays inside the bounds.
+
+        Forward first, then backward; if neither fits, the length is halved down to
+        ``min_step``. Returns 0 if no length fits: the bounds block that coordinate.
+        """
+        h = self.step
+        while h >= min_step:
+            for signed in (h, -h):
+                probe = self.x.copy()
+                probe[i] += signed
+                if 0.0 <= probe[i] <= 1.0 and self._feasible(probe[None])[0]:
+                    return signed
+            h *= 0.5
+        return 0.0
+
+    def _inside(self, delta: np.ndarray, iterations: int = 40) -> np.ndarray:
+        """``x + t delta`` with the largest ``t`` in ``[0, 1]`` that decodes inside the bounds."""
+        candidate = np.clip(self.x + delta, 0.0, 1.0)
+        if self._feasible(candidate[None])[0]:
+            return candidate
+        low, high = 0.0, 1.0
+        for _ in range(iterations):
+            mid = 0.5 * (low + high)
+            if self._feasible(np.clip(self.x + mid * delta, 0.0, 1.0)[None])[0]:
+                low = mid
+            else:
+                high = mid
+        return np.clip(self.x + low * delta, 0.0, 1.0)
+
+    def ask(self, batch_size: int) -> TrialBatch:
+        """Return the complete batch for the current phase."""
+        if batch_size != self.batch_size:
+            raise ValueError(f"Levenberg-Marquardt requires a complete batch of {self.batch_size} candidates")
+        if self.exhausted:
+            raise RuntimeError("Levenberg-Marquardt found no further decrease; Decision should have stopped")
+        if self.phase == "jacobian":
+            if self._provided_jacobian:
+                rows = self.x[None]
+            else:
+                self._steps = np.array([self._probe(i) for i in range(self.dimension)])
+                rows = np.vstack([self.x, self.x + np.diag(self._steps)])
+        else:
+            jtj = self.jacobian.T @ self.jacobian
+            grad = self.jacobian.T @ self.f
+            scale = np.maximum(np.diag(jtj), 1e-12 * max(1.0, float(np.max(np.diag(jtj)))))
+            rows, self._held = [], []
+            for lam in self.lambdas:
+                delta, held = self._active_step(jtj, grad, lam * np.diag(scale))
+                rows.append(self._inside(delta))
+                self._held.append(held)
+            rows = np.array(rows)
+        self._rows = rows
+        return self._batch(rows)
+
+    def tell(self, result: BatchResult) -> None:
+        """Build the Jacobian from a Jacobian batch, or accept the best step of a step batch."""
+        self._accept(result)
+        features = np.asarray(result.features, dtype=np.float64)
+        valid = np.asarray(result.valid_mask, dtype=bool) & np.isfinite(features).all(axis=1)
+        squares = np.sum(features[valid] ** 2, axis=1)
+        if not np.allclose(np.asarray(result.objectives)[valid], squares, rtol=1e-9, atol=1e-12):
+            raise ValueError(
+                "Levenberg-Marquardt needs objectives equal to the sum of squared features; "
+                "use Evaluator(loss='squared_error')"
+            )
+        if self.phase == "jacobian":
+            if not valid.all():
+                # A candidate may have several experiments or repeats. Each invalid candidate
+                # must have timed out, and none may also have a physical or execution failure.
+                invalid = np.flatnonzero(~valid)
+                failures: dict[str, set[str]] = {result.trial_ids[i]: set() for i in invalid}
+                for episode in result.episode_records:
+                    if episode.trial_id in failures and episode.status != "completed":
+                        failures[episode.trial_id].add(episode.status)
+                failed = [int(i) for i in invalid if failures[result.trial_ids[i]] != {"timeout"}]
+                if 0 in failed:
+                    raise RuntimeError("the current point failed to evaluate; it was valid when accepted")
+                if failed:
+                    raise RuntimeError(
+                        f"finite-difference probes failed for search coordinates {[i - 1 for i in failed]}"
+                    )
+                return
+            self.f = features[0]
+            if self._provided_jacobian:
+                physical = np.asarray(self.residual_jacobian(result), dtype=np.float64)
+                if physical.shape != (self.f.size, result.parameter_values.shape[1]) or not np.isfinite(physical).all():
+                    raise ValueError("residual_jacobian must return a finite [features, physical parameters] matrix")
+                self.jacobian = physical @ self._space.decode_jacobian(self.x)
+                blocked_coordinates = []
+            else:
+                blocked = self._steps == 0.0
+                steps = np.where(blocked, 1.0, self._steps)
+                self.jacobian = np.where(blocked[None], 0.0, (features[1:] - self.f).T / steps)
+                blocked_coordinates = np.flatnonzero(blocked).tolist()
+            self.phase = "step"
+            self.batch_size = len(self.lambdas)
+            self.last = {
+                "objective": float(self.f @ self.f),
+                "gradient_norm": float(np.linalg.norm(self.jacobian.T @ self.f)),
+                "blocked_coordinates": blocked_coordinates,
+            }
+            return
+        objectives = np.full(len(features), np.inf)
+        objectives[valid] = squares
+        best = int(np.argmin(objectives))
+        current = float(self.f @ self.f)
+        improved = bool(objectives[best] < current * (1.0 - self.min_relative_decrease))
+        self.last.update(
+            step_objective=float(objectives[best]),
+            step_lambda=float(self.lambdas[best]),
+            step_length=float(np.linalg.norm(self._rows[best] - self.x)),
+            valid_steps=int(valid.sum()),
+            improved=improved,
+            held_parameters=[self._name(j) for j in self._held[best]],
+        )
+        if improved:
+            self.x = self._rows[best].copy()
+            self.iterations += 1
+            self.phase = "jacobian"
+            self.batch_size = self._jacobian_batch_size
+        else:
+            self.exhausted = True
+
+    def _name(self, j: int) -> str | int:
+        names = getattr(self._space, "names", None)
+        return names[j] if names is not None else int(j)
+
+    def diagnostics(self) -> dict[str, Any]:
+        """Add the phase, accepted ``iterations`` and the last objective, gradient norm and step.
+
+        ``exhausted`` is true once a step batch brings no sufficient decrease.
+        """
+        return {
+            **super().diagnostics(),
+            "exhausted": self.exhausted,
+            "phase": self.phase,
+            "iterations": self.iterations,
+            **self.last,
+        }
+
+    def state_dict(self) -> dict[str, Any]:
+        """Add the current point, phase, iteration count, probe length and damping grid."""
+        return {
+            **super().state_dict(),
+            "x": self.x.tolist(),
+            "phase": self.phase,
+            "iterations": self.iterations,
+            "exhausted": self.exhausted,
+            "step": self.step,
+            "lambdas": self.lambdas.tolist(),
+            "jacobian_source": "provided" if self._provided_jacobian else "finite_difference",
+        }
