@@ -1,0 +1,107 @@
+{
+ "protocol": "(frozen with the thresholds before any holdout result is seen):\n1. All material and rest-shape parameters come unchanged from RUN/candidate_asset.json; numerics,\n   discretization and fixed parameters from RUN/resolved.json. The forward model is the one the run\n   used (reference rod or Newton SolverVBD, from the recorded numeric settings).\n2. The clamp distance of the holdout length follows the tip-band rule: free length minus the\n   largest tracked band arc at that length.\n3. Only the clamp roll correction of each take is fitted (the cable is re-clamped between repeats\n   and the clamp does not hold roll exactly), by a coarse then fine grid over +/-25 deg minimizing\n   that take's point RMS. Revised from one roll per condition on 2026-11-19 (user decision), before\n   any holdout result was computed.\n4. Gates per take (point RMS, max point error) and per condition (mean-shape point RMS).",
+ "limits": {
+  "approved_by_user": true,
+  "approved_on": "2026-11-18",
+  "take_point_rms_m": 0.017,
+  "take_max_point_error_m": 0.032,
+  "condition_point_rms_m": 0.011,
+  "holdout_protocol": "freeze all material and rest-shape parameters from S2; at 0.40 m refit only the four per-condition roll corrections; clamp distance from the tip-band rule (free length minus tracked arc)",
+  "basis": "worst development values of the reference-rod S2 fit (16.9 / 31.2 / 10.1 mm), rounded up"
+ },
+ "run_directory": "20261122T033903Z-f33ddaf1",
+ "d0_m": 0.010222826544203367,
+ "conditions": {
+  "040_0": {
+   "mean_shape_point_rms_m": 0.006625830988678179,
+   "passed": true
+  },
+  "040_180": {
+   "mean_shape_point_rms_m": 0.0064319386073186016,
+   "passed": true
+  },
+  "040_270": {
+   "mean_shape_point_rms_m": 0.010009046004516195,
+   "passed": true
+  },
+  "040_90": {
+   "mean_shape_point_rms_m": 0.003459387100299785,
+   "passed": true
+  }
+ },
+ "takes": {
+  "0.40m_roll0/take2": {
+   "roll_correction_deg": -12.5,
+   "point_rms_m": 0.010411102019862886,
+   "max_point_error_m": 0.012230994052274291,
+   "passed": true
+  },
+  "0.40m_roll0/take3": {
+   "roll_correction_deg": -11.5,
+   "point_rms_m": 0.007120977859573276,
+   "max_point_error_m": 0.010805376604207287,
+   "passed": true
+  },
+  "0.40m_roll0/take4": {
+   "roll_correction_deg": -11.5,
+   "point_rms_m": 0.008054845291394436,
+   "max_point_error_m": 0.013794483467665887,
+   "passed": true
+  },
+  "0.40m_roll90/take1": {
+   "roll_correction_deg": -11.0,
+   "point_rms_m": 0.003417410998188475,
+   "max_point_error_m": 0.0059507262313657034,
+   "passed": true
+  },
+  "0.40m_roll90/take2": {
+   "roll_correction_deg": -10.5,
+   "point_rms_m": 0.004604132172007833,
+   "max_point_error_m": 0.008992005805664144,
+   "passed": true
+  },
+  "0.40m_roll90/take3": {
+   "roll_correction_deg": -14.0,
+   "point_rms_m": 0.00721341575186628,
+   "max_point_error_m": 0.012987752605097328,
+   "passed": true
+  },
+  "0.40m_roll180/take1": {
+   "roll_correction_deg": -17.0,
+   "point_rms_m": 0.009861497326929846,
+   "max_point_error_m": 0.011855188845350188,
+   "passed": true
+  },
+  "0.40m_roll180/take2": {
+   "roll_correction_deg": -19.0,
+   "point_rms_m": 0.006486803849221952,
+   "max_point_error_m": 0.008918613061601147,
+   "passed": true
+  },
+  "0.40m_roll180/take3": {
+   "roll_correction_deg": -19.5,
+   "point_rms_m": 0.008949399778133006,
+   "max_point_error_m": 0.014710246968241395,
+   "passed": true
+  },
+  "0.40m_roll270/take1": {
+   "roll_correction_deg": -5.0,
+   "point_rms_m": 0.012634044805265834,
+   "max_point_error_m": 0.015071120526224575,
+   "passed": true
+  },
+  "0.40m_roll270/take2": {
+   "roll_correction_deg": -10.0,
+   "point_rms_m": 0.008591593981080559,
+   "max_point_error_m": 0.011502647493114372,
+   "passed": true
+  },
+  "0.40m_roll270/take3": {
+   "roll_correction_deg": -9.0,
+   "point_rms_m": 0.009466575949987975,
+   "max_point_error_m": 0.012561262203919768,
+   "passed": true
+  }
+ },
+ "passed": true
+}

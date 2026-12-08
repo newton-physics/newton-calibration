@@ -5,9 +5,9 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Task-oriented parameter identification and simulation calibration
 
-[Quick start](quickstart.md) · [Integration guide](integration-guide.md) · [Cable study](../examples/cable_calibration/README.md)
+[Quick start](quickstart.md) · [Integration guide](integration-guide.md) · [Cable study](../examples/cable_3d/README.md)
 
-Use this guide to decide what a calibration should establish, design the evidence it needs, fit parameters, and judge the result. It applies to rigid bodies, deformable bodies, contact, and combined robotic systems. The completed 17 cm cable study illustrates the decisions with static shapes and release motion.
+Use this guide to decide what a calibration should establish, design the evidence it needs, fit parameters, and judge the result. It applies to rigid bodies, deformable bodies, contact, and combined robotic systems. The recorded 3D cable study illustrates the decisions with motion-capture measurements of static shapes and release motion.
 
 Begin with the quick start to run an example and connect your own measurements and model. Here, follow the workflow from task definition through validation, returning to earlier decisions when the evidence calls for a revision.
 
@@ -123,7 +123,7 @@ flowchart TD
 
 The stage examples below follow one task. A robot arm with a dexterous hand grasps a network cable, carries it, aligns the plug with the socket, inserts it until the latch engages, then releases the latch and pulls the plug out. The simulation must also predict the force during insertion.
 
-The task needs all three calibration goals, and evidence for one does not settle the others. The simulated robot can complete the insertion while the predicted peak insertion force is wrong, and a cable trajectory can fit well without identifying bending stiffness, clamp boundary and damping uniquely. Stages 1 and 2 treat the whole task. From Stage 3, the example follows the completed no-plug calibration in the [recorded 17 cm cable study](../examples/cable_calibration/README.md): register measured quantities, compare static and dynamic responses, investigate residuals, and qualify the fitted model under those conditions. The study provides no robot insertion or force-validation results. Its model variants A, B, B*, and C are successive calibration choices, distinct from the numbered workflow stages below.
+The task needs all three calibration goals, and evidence for one does not settle the others. The simulated robot can complete the insertion while the predicted peak insertion force is wrong, and a cable trajectory can fit well without identifying bending stiffness, clamp boundary and damping uniquely. Stages 1 and 2 treat the whole task. From Stage 3, the example follows the cable component in the [recorded 3D cable study](../examples/cable_3d/README.md): a network cable clamped at one end and tracked by motion capture, first in its static shapes (stage S2 of the study) and then in its motion after a hand release (stage S3). The study registers measured quantities, qualifies the forward models, revises the model from its residuals, and validates the statics at a held-out free length. It provides no robot insertion or force-validation results. Its stages S2 and S3 are calibration steps of the cable component, distinct from the numbered workflow stages below.
 
 ### Stage 1 Task and domain of applicability
 
@@ -161,7 +161,7 @@ Fitting every parameter to complete insertion trajectories at once meets high si
 
 Staged estimates keep the conditions and uncertainty of the experiments behind them. When an interface cannot be isolated, design a joint experiment or keep the identifiable combination, and after system-level adjustment, rerun the component experiments to check that the adjustment did not break them. [R2](#ref-r2) [R6](#ref-r6)
 
-For the cable component, make the response requirements concrete before fitting. The recorded study uses static coordinate RMSE at most 3 mm and maximum coordinate error at most 9 mm; for release dynamics, the limits are 4 mm and 12 mm. It assigns 0.5 mm to numerical changes under the qualified conditions. These are the [case-specific requirements](../examples/cable_calibration/TUNING-SPEC.md#scope), not general tolerances for cable calibration or insertion force. The immediate goal is an equivalent model for a 17 cm free cable represented by 32 segments.
+For the cable component, make the response requirements concrete before fitting, and do not loosen them afterwards. The recorded study allows, per take of the static shapes, at most 17 mm point RMS and 32 mm maximum point error, and at most 11 mm for the mean shape of each held-out condition; for the release motion, at most 17 mm point RMS per take at 0.30 m and 34 mm at 0.50 m over the first 2 s. The static limits come from the worst development fit and the dynamic limits from twice the spread between repeated releases, rounded up. Numerical changes may move each coordinate by at most 0.5 mm in the statics and 1.0 mm in the dynamics. These are the [case-specific requirements](../examples/cable_3d/TUNING-SPEC.md#evaluation-and-acceptance), not general tolerances for cable calibration or insertion force. The immediate goal is an equivalent model of this cable and this clamp, represented by a rod of 10 mm segments for the statics and 5 mm segments for the dynamics.
 
 ### Stage 2 Model definition
 
@@ -191,9 +191,9 @@ Select a solver by checking physical capabilities, parameter binding and observa
 | Cable | VBD rod |
 | Plug-cable connection | A solver coupling that exchanges forces between the MuJoCo plug and the VBD cable |
 
-Calibrate the cable in an isolated experiment before using it in the full task. The study below uses a 20 cm cable of 7 mm diameter, with a 17 cm free length from the clamp to the free cable end and no plug attached. The board is flipped to obtain left- and right-facing cantilevers while preserving the same clamp.
+Calibrate the cable in an isolated experiment before using it in the full task. The study below uses a 1.405 m network cable of 5.40 mm diameter and 41.82 g, clamped horizontally at free lengths of 0.30, 0.40 and 0.50 m with no plug attached. Tape bands about 29.5 mm apart are tracked in 3D by motion capture at 120 Hz. The clamp is turned to four roll angles, so that gravity bends the cable about different cross-section axes, and the cable is re-clamped for every repeat.
 
-The component model uses a 32-segment Newton VBD rod, a curved natural shape inferred from unloaded photographs, planar XZ motion, and no board contact. The task-level MuJoCo coupling above is outside this isolated cable experiment. Start with elastic bending and viscous damping. Add a shared clamp-angle correction or a rate-dependent material law only when the residuals and numerical checks support that choice. These assumptions are recorded in the [experimental specification](../examples/cable_calibration/TUNING-SPEC.md#confirmed-facts-and-assumptions).
+The component model is an inextensible rod of rigid segments with bending and twisting stiffness, a curved rest shape and a clamp boundary; the release stage adds viscoelastic (Maxwell) branches. Both stages fit on float64 reference rods outside Newton: Newton's `SolverVBD` did not reach converged statics for this cable at practical cost, and the pinned Newton has no multi-branch viscoelastic rod. The fitted statics are run on `SolverVBD` as a recorded deployment check. The task-level MuJoCo coupling above is outside this isolated cable experiment. Start with elastic bending and twisting and a fitted rest curvature. Add a clamp tilt or relaxation branches only when the residuals and numerical checks support that choice. These assumptions are recorded in the [experimental specification](../examples/cable_3d/TUNING-SPEC.md#facts-and-assumptions).
 
 ### Stage 3 Parameter and evidence registration
 
@@ -232,23 +232,25 @@ Positive parameters spanning orders of magnitude can use logarithmic search. Han
 
 #### Cable example: registering measured quantities and initial assumptions
 
-Begin with the quantities that can be established without fitting a trajectory: Cable length, diameter and mass determine geometry and linear density. The unloaded photographs supply a curved natural shape; the cantilever shape under gravity is a response to predict. Keep the clamp pose visible in the registry because boundary errors can be absorbed by material parameters.
+Begin with the quantities that can be established without fitting a shape: cable length, diameter and mass determine geometry and linear density. The rest curvature cannot be photographed for a cable that is never straight and stress-free, so it is a searched field. Keep the clamp pose visible in the registry because boundary errors can be absorbed by material parameters.
 
-| Quantity | Role in the initial fit A | Value or baseline | Search range or evidence |
+| Quantity | Role in stage S2 | Value or baseline | Search range or evidence |
 |---|---|---|---|
-| Free cable length | Fixed geometry | 0.17 m | Clamp to the free cable end |
-| Diameter | Fixed, measured | 7 mm | Asset measurement |
-| Linear density | Fixed, derived from measurements | 0.052 kg/m | 10.4 g over 0.20 m |
-| Natural shape | Fixed observation-based geometry | Nonstraight planar centerline | Unloaded rest photographs; extrapolation beyond the last observed location |
-| Bending rigidity EI | Searched, log scale | 0.00816 N m² | 0.002 to 0.012 N m² |
-| Discrete bending damping | Searched, log scale | 0.012 N m s/rad at 32 segments | 0.003 to 0.025 N m s/rad at 32 segments |
-| Clamp tangent | Initially fixed from the image geometry | Per-orientation tangent | Uncertain effective boundary; investigated after the first fit |
+| Linear density | Fixed, derived from measurements | 0.02977 kg/m | 41.82 g over 1.405 m |
+| Radius | Fixed, measured | 2.7 mm | Diameter 5.40 mm |
+| Bending rigidity EI (relaxed, static) | Searched, log scale | 3.0e-3 N m² | 1e-3 to 1e-2 N m² |
+| Twist ratio GJ/EI | Searched, log scale | 0.64 | 0.1 to 3 |
+| Rest curvature k1, k2 at 0.1 … 0.5 m from the tip | Searched, linear | Exploratory fit | Baseline ± 4 1/m |
+| Clamp roll correction | Searched, one per take; one take fixed at 0 | 0° | ± 25°; the cable is re-clamped for every repeat |
+| Clamp yaw and pitch | Added after the first fit; common to all takes | 0° | ± 5° |
+| Clamp-to-first-band distance | Fixed by rule | Free length minus the longest tracked arc | Not identifiable when searched |
+| Stretch stiffness | Fixed | 1e5 N/m per joint | Axial strain under self-weight about 1e-6 |
 
-The EI and damping baselines and bounds are initial search choices from [configuration A](../examples/cable_calibration/configs/A.json), not independently measured material constants or confidence intervals. The [asset record](../examples/cable_calibration/data/asset.md) supplies the measured dimensions and mass. Fixed axial, shear and torsional coefficients are also part of the model definition; retain their exact per-model settings in the configurations rather than treating them as identified properties.
+The baselines come from an exploratory fit of the same reference rod to the same development shapes, not from independent material tests, and the bounds are search ranges, not confidence intervals. The [baseline](../examples/cable_3d/configs/s2-baseline.json) and [thresholds](../examples/cable_3d/configs/s2-thresholds.json) files record them with their source and approval.
 
-In the pinned adapter, interior joint bending stiffness is EI/h, where h is the segment length, and the clamp joint uses 2 EI/h for its half-segment span. The registered damping coefficient is the discrete value for 32 segments; a refinement maps it by (0.17/32)/h. Numerical damping used to settle a static configuration is kept separate from the physical damping fitted to the release. The [adapter](../examples/cable_calibration/backends/b/newton_backend.py) checks actual model values through parameter readback. These mappings belong to the recorded Newton version and must be checked again for another solver version.
+In the reference rod, the joint stiffness is EI/l and GJ/l, where l is the segment length, or half of it at the clamp joint. The Newton adapter uses EI/h and GJ/h, doubled at the clamp, and checks the solver's cached rest invariants against the requested shape. These mappings belong to the recorded solver versions and must be checked again for another solver version.
 
-Update the registry when the model changes. In B, a shared mount-angle offset enters with bounds of −5° to +5°, with opposite signs for the two orientations. Clamp compliance is fixed to zero after a flexible-clamp model fails numerical qualification; this is a modeling restriction, not a measurement of zero compliance. In C, the fitted EI becomes the fixed long-time rigidity, the old physical bending damping is set to zero, and transient rigidity and relaxation time become the searched parameters. Stage 7 explains the evidence behind those changes.
+Update the registry when the evidence calls for it. An identifiability check of an earlier 23-parameter space found rank 21 of 23: the clamp-to-first-band distances and the curvature knots at the tip barely changed the shapes, so the distances are now set by a rule and the tip knot is tied to its neighbour. One roll per condition failed the training gate on one take whose repeats preferred different angles, so the rolls became one per take, before any held-out result was computed. The clamp tilt entered after residual diagnostics, described in Stage 7. For the release stage S3, every S2 value is frozen. The searched quantities are the stiffness and relaxation time of a fast branch (5e-4 to 2e-2 N m², 0.02 to 1 s) and a slow branch (1e-4 to 1e-2 N m², 1 to 30 s), on logarithmic scales. The relaxation-time ranges do not overlap, so the branches cannot exchange roles, and twisting uses the same spectrum scaled by GJ/EI.
 
 ### Stage 4 Measurement and data design
 
@@ -264,20 +266,21 @@ Reserve separate evidence for Stage 8 response validation and Stage 10 real-syst
 
 Save the measurement and synchronization protocols, initialization records, processing procedure, and each dataset's group and intended use.
 
-#### Cable example: turning photographs and releases into observations
+#### Cable example: turning motion-capture takes into observations
 
-Use separate observations for natural geometry, equilibrium response and release motion. In this example, we use photographs of unloaded rest and left/right cantilevers, plus a left-facing release video. A visible ruler provides the image-to-length scale. Each response is sampled at 15 arc-length stations from 10 to 150 mm and stored as 30 x/z coordinate channels. The last 20 mm of the 170 mm model relies on extrapolation.
+Use separate observations for equilibrium shape and release motion, and treat each take as its own acquisition group. Each take of the study's roll scan records a settled pre-lift shape, a hand lift and hold of a few seconds, the release and the free motion. The unlabeled markers are recovered as a chain of tape bands from the clamp side, and the observations are band positions relative to the first tracked band, in metres, three channels per band.
 
 | Evidence | Observation and use |
 |---|---|
-| Unloaded rest photographs | Define the natural curved geometry used to construct the model |
-| left/right cantilevers | Two static training experiments in A/B, sharing material and clamp parameters |
-| dynamic release | Dynamic training experiment; video window 7.84–8.44 s |
-| Pre-release shape history | Initialize the SLS internal state in C using the preceding 0.6 s |
+| Pre-lift shapes at 0.30 and 0.50 m, four rolls, three repeats | 24 static training experiments of S2 |
+| Pre-lift shapes at 0.40 m | 12 held-out shapes for the S2 validation; the Tuning never receives them |
+| Release motion at 0.30 and 0.50 m | 19 usable takes for S3: 0–2 s after release at 60 Hz, measurement and model low-passed at 20 Hz, unseen bands masked |
+| Hand path from lift to release | Input: a stiff spring moves one band along its measured path, so the model reaches the measured held shape before the release |
+| Release motion at 0.40 m and records with a tip mass | Sealed for later validation |
 
-The release window contains 31 frames at 0.02 s intervals. Initialize from the observed release state and estimated initial motion, then simulate freely. Mask the first three frames from scoring to reduce the effect of uncertain release timing and initial velocity, leaving 28 scored frames. The 50 Hz observation rate is distinct from the integration steps in Stage 5. B* and C use only the release states for fitting, with the static estimates frozen.
+The 1 mm coordinate scale is the measured scatter of markers around the cable centreline; the spread between repeats underestimates it because that scatter repeats between takes. The 120 Hz capture rate is distinct from the 0.5 ms integration step of Stage 5. Release times are detected from the whole band chain, because the hand hides the outer bands during the hold. Five takes are unusable for S3: the lift is under 20 mm, the release is unseen, or no band in the outer half stays visible through the hold.
 
-Keep the limits of this measurement chain explicit. Video presentation timestamps support the sample spacing, but recording speed was not independently verified. Ruler scaling does not provide a full camera calibration, and repeated-acquisition uncertainty was not established. The processed observations are reproducible inputs to scoring; the complete raw videos and extraction scripts are not bundled. [Processed experiments](../examples/cable_calibration/data/experiments.json) · [Observation details](../examples/cable_calibration/README.md#2-experiment-and-observation-pipeline)
+Keep the limits of this measurement chain explicit. The motion-capture vertical and the clamp azimuth are assumed, not measured. Pre-lift shapes are not fully settled: part of a lift's deformation is still present at the next take, also after re-clamping. A release by hand has no defined instant and may impart motion. The processed observations, configurations and archived runs are bundled; the raw captures and the processing scripts are not. Proposed follow-up experiments, not yet recorded, address the open damping question of Stage 7. [Bundled data](../examples/cable_3d/data/) · [Case study](../examples/cable_3d/README.md)
 
 ### Stage 5 Numerical qualification
 
@@ -295,19 +298,18 @@ Freeze the chosen configuration and record its accuracy or repeatability mode, c
 
 #### Cable example: qualifying the configuration used to interpret residuals
 
-Before asking an optimizer to explain a trajectory, check whether numerical choices change that trajectory enough to affect the conclusion. In this case, the initial axial/shear settings of 3e7 did not converge for the cantilever. Later configurations use 1e5/1e4 after separate benchmark checks. A four-parameter model with a flexible clamp also failed time/space qualification within its budget; the subsequent search uses a rigid clamp. Neither change establishes the real cable's axial/shear properties or the real clamp's rigidity.
+Before asking an optimizer to explain a shape, check whether numerical choices change it enough to affect the conclusion. For the statics, Newton's `SolverVBD` (float32, CUDA, 10 mm segments) changed the shapes by up to 4.3 mm (at 0.50 m roll 90) when the iterations doubled from 320 to 640, and by up to 4.5 mm when the step was halved, and 5 mm segments did not converge at 320 iterations. A formal run on it ended `rejected_numerics` before the search. The case therefore fits on a float64 reference rod that solves the static equilibrium by Newton's method on the exact Hessian, and records `SolverVBD` at the fitted parameters as a deployment check only. Neither choice says anything about the real cable.
 
-The B/B*/C configuration uses 32 segments and float32 VBD simulation: static integration at 1/960 s with 320 iterations, and dynamic integration at 1/1920 s with 160 iterations. Numerical settling damping is applied only to static calculations. The recorded solver is Newton 1.6.0.dev0 at commit `d37f4d3d341ccce1e06a1dff21e9a054759b4855`; C adds the bundled SLS patch. Simulation used Warp 1.17.0 on an NVIDIA RTX 5070 Ti Laptop GPU. These settings describe this case, not defaults for a new cable. [Configurations](../examples/cable_calibration/configs/) · [Solver and runtime requirements](../examples/cable_calibration/README.md#5-construct-or-rerun-a-stage-with-newton)
+Both forward models are qualified inside the lifecycle with declared refinements, at the baseline and again at the fitted point:
 
-Recheck the selected candidate as well as the starting configuration. For C's dynamic prediction, the recorded maximum changes are:
+| Stage | Base configuration | Refinements | Gate per coordinate | Result |
+|---|---|---|---:|---|
+| S2 statics | Static reference rod, 10 mm segments, relative torque tolerance 1e-9 | Segment/2, tolerance/10 | 0.5 mm | Passed. Successive halvings 20 → 10 → 5 → 2.5 mm change the 0.50 m roll 90 shape by 0.52, 0.13 and 0.03 mm |
+| S3 release | Dynamic reference rod, 5 mm segments, dt 0.5 ms, quasi-static step 0.05 s for the hand | dt/2, segment/2, quasi-static step/2 | 1.0 mm | Passed; at the fitted point 0.44, 0.06 and 0.77 mm |
 
-| Check | Maximum coordinate change | Interpretation |
-|---|---:|---|
-| Halve the integration step | 0.179 mm | Below the 0.5 mm numerical allowance |
-| Double solver iterations | 0.003 mm | Below the same allowance |
-| Refine from 32 to 64 segments with iteration checks | 0.229 mm | Spatial diagnostic under the declared 32-segment interpretation |
+The S3 configuration was revised during qualification. At 10 mm segments, the held shape of a cable lifted 418 mm changed by 1.67 mm under segment/2, so that run ended `rejected_numerics`; the segment length was halved and the gate kept. Before use, the dynamic rod was checked against linear modes (2.1646 and 2.2321 Hz against 2.1646 and 2.2322 Hz), energy conservation (0.02 % drift in 2 s) and time-step convergence, and an explicit form of its potential that diverged was replaced.
 
-The delivered interpretation is equivalent parameters for the 32-segment model under the no-plug conditions. The spatial diagnostic alone does not establish transferable continuum material properties. Retain this numerical configuration with the fitted parameters and requalify it when the experimental conditions change. [Numerical scope](../examples/cable_calibration/README.md#4-numerical-accuracy-and-remaining-limits) · [Candidate diagnostics](../examples/cable_calibration/archive/C-final-diagnostics.json)
+The delivered interpretation is equivalent parameters for these discretizations. Retain the configuration with the parameters and requalify it when the experimental conditions change. [Numerics and qualification](../examples/cable_3d/TUNING-SPEC.md#numerics-and-qualification)
 
 ### Stage 6 Identifiability and experiment design
 
@@ -344,15 +346,17 @@ Low-cost experiments with relatively isolated mechanisms can constrain parameter
 
 Record which parameters or combinations are identifiable, why other quantities are temporarily fixed, and which experiments or observations to add first.
 
-#### Cable example: separating material, boundary and dynamic explanations
+#### Cable example: separating material, boundary and history explanations
 
-Use the left/right cantilevers to ask whether one material model explains both orientations under a shared boundary. In A, improving the left static shape worsens the right one. Since the same clamp is preserved when the board is flipped, investigate one shared angle correction before assigning different material properties to each orientation. This is a hypothesis about the boundary, not proof that the angle caused the whole discrepancy. A and B also differ in numerical settings and search history; setting the angle to zero at B's other fitted values worsens the joint objective by only about 1.8%.
+Use the roll scan to ask whether one material and one rest shape explain every orientation. Turning the clamp changes the cross-section axis about which gravity bends the cable, so bending stiffness, twist ratio, rest curvature and clamp roll produce distinguishable shape changes. Three re-clamped repeats per condition show how well the clamp holds roll, and two free lengths separate quantities that act along the cable from the boundary.
 
-Next examine which dynamic properties the release evidence constrains. With EI and angle frozen at B's values, a damping sweep shows that lower damping retains oscillations but predicts periods of about 0.24–0.26 s, compared with roughly 0.16 s in the measurement. Increasing damping suppresses the oscillations. That pattern motivates testing rate-dependent stiffness, while retaining release-state and timing uncertainty as competing explanations. [Residual investigation](../examples/cable_calibration/README.md#3-progress-and-the-reason-for-each-model-change)
+The local analysis of the final S2 space finds rank 37 of 37, with singular values from 664 to 2.45 against a threshold of 0.66; S3 finds rank 4 of 4, with singular values from 171 to 21 against 0.17. These values use the configured parameter scaling and the training residuals at the lifecycle's analysis anchors. They support a local search; they do not establish global uniqueness or provide confidence intervals.
 
-When C introduces transient rigidity and relaxation time, the recorded local analysis finds rank 2 of 2, with singular values about 51.78 and 17.55 against a threshold of 0.0518. These values use the configured parameter scaling and training residuals at three analysis anchors. They support a local search over those two directions with long-time EI and angle held fixed. They do not establish global uniqueness, identify the frozen quantities independently, or provide confidence intervals. [Sensitivity and identifiability record](../examples/cable_calibration/archive/C-comparison.json)
+Identifiability is not only a rank. When bending is equal about both cross-section axes, a material rest twist is equivalent to rotating the rest curvature and shifting each free length's clamp roll by a constant; the study verified this numerically to 0.004 mm. The fitted roll constant per free length is therefore a gauge freedom: the model cannot predict it for a new free length, and deployment at another length needs that roll measured or refitted. Some static parameter points also have two stable equilibria, so every solve starts from the unloaded rest shape and the branch does not depend on the order of the solves.
 
-Additional experiments were unavailable in this study. For a new study, direct clamp-pose measurements would constrain the boundary, repeated releases and an independently checked time base would constrain initialization and timing, and varied hold times or release amplitudes would help test material history. Record these as missing evidence rather than assuming that a good local fit resolves the competing explanations.
+For the dynamics, the static stiffness alone predicted the release motion with a median point RMS of 88 mm at 0.30 m and 141 mm at 0.50 m, and the simulated second swing kept 0.6–0.8 of the first against 0.06–0.25 measured. A slow branch near the creep estimate and a fast branch near the release frequency reduced the prediction to 10.7 and 38 mm before any fit, which motivated two branches with non-overlapping relaxation-time ranges.
+
+Record the evidence that is still missing rather than assuming that a good local fit resolves the competing explanations. Here, the clamp azimuth and the motion-capture vertical are not measured, the release by hand has no defined instant, and the recordings do not separate lift amplitude from free length. Experiments designed for these gaps were recorded in a second session: lifts of several amplitudes at each length, releases by cutting a thread instead of opening the hand, and takes for clamp motion (Stage 7 gives the outcome). The markers on the clamp and a measured free length were not recorded and remain open.
 
 ### Stage 7 Parameter estimation
 
@@ -421,38 +425,26 @@ Include interpretation conditions, interval or feasible-set methods, loss and re
 
 #### Cable example: revising the estimate from its residuals
 
-Start with a loss whose terms correspond to the observations and acceptance requirements. A/B give equal weight to the no-plug left static, right static and release experiments, using coordinate scales of 3 mm for static shapes and 4 mm for dynamics. Retain each experiment's RMSE and maximum error alongside the combined objective.
+Start with a loss whose terms correspond to the observations and acceptance requirements. Both stages use the default squared-error evaluator on band coordinates with a 1 mm scale and equal weight per take, and retain each take's point RMS and maximum error alongside the combined objective.
+
+Both stages search with a bounded Levenberg–Marquardt optimizer that keeps an active set: a parameter that a step would push past its bound is held on that bound. The residuals are smooth in the parameters and the reference rods are deterministic, so finite-difference Jacobians are cheaper than a population search here. The search stops when no step improves the objective.
 
 | Model | Search and evidence | Result and next question |
 |---|---|---|
-| A: EI and damping | CMA-ES, 16 candidates over two generations; joint static/dynamic fit | Left static improves, right static worsens; dynamic maximum error is 12.084 mm, just above the 12 mm limit. Investigate the boundary and search budget |
-| B: add a shared angle | CMA-ES, 24 candidates over three generations; joint fit with rigid clamp | Training stopping target is reached. Freeze the static estimates conditionally and inspect the remaining dynamic waveform |
-| B*: damping only | A 17-point grid with EI and angle frozen | Damping alone trades oscillation amplitude against period. Test a material model with rate-dependent stiffness |
-| C: SLS transient rigidity and relaxation time | CMA-ES, 128 candidates over 16 generations | dynamic RMSE and maximum error meet the stated limits; retain the waveform diagnostics and numerical scope |
+| S2, one roll per condition | Levenberg–Marquardt on 24 shapes | Converges, but one take reaches 17.2 mm point RMS against the 17 mm limit and the run ends `rejected_training`. Its repeats prefer different rolls: fit one roll per take |
+| S2, one roll per take (35 parameters) | 15 iterations, objective 26.31 → 21.93 | All 24 takes pass, and the blind 0.40 m validation passes (Stage 8). The roll corrections follow a sin(roll) pattern and one take sits on the −25° bound: test the boundary and the history |
+| S2 with a clamp tilt (37 parameters) | 3 iterations, objective 21.93 → 10.63 | All 24 takes pass, worst 8.1 mm point RMS and 14.3 mm maximum. Freeze the statics for the dynamics |
+| S3, fast and slow Maxwell branch | 7 iterations, objective 187.8 → 69.1 (mean point RMS 23.8 → 14.4 mm) | All 19 takes pass. The frequency agrees within about 8 %, but the 0.30 m swing decays at half the measured rate |
 
-A ends at its generation budget, B at its training target, B* after exhausting its grid, and C at its generation budget. A's failure within a small budget does not demonstrate that the model has no better fit. B's configuration also includes qualification and warm-start work, so the A → B change is not a controlled angle-only experiment. The [case configurations](../examples/cable_calibration/configs/) preserve the corresponding starts, bounds and stopping rules.
+Each revision tested a concrete hypothesis on development takes before it entered the lifecycle. Rest twist was ruled out because it only relabels the roll constant per free length (Stage 6). A clamp that yields to the gravity torque explained the roll corrections with R² 0.29 only. A clamp tilt common to all takes came out at yaw −2.61°, −2.64° and −2.59° on three subsets of the takes, and entered with ±5° bounds. An independent estimate from the bands near the clamp has the same sign but about half the size, so part of the fitted yaw may stand for something else. A sin(roll) term of about −10° at 0.50 m remains unexplained.
 
-For B* and C, use the same dynamic objective so their comparison has a defined meaning:
+For S3, the static estimates stay frozen at their S2 values: relaxed EI 3.10e-3 N m² and GJ/EI 0.64. The fit gives a fast branch of 7.16e-3 N m² with τ 0.116 s and a slow branch of 2.16e-3 N m² with τ 5.6 s; the slow branch lies near the creep estimate. These are conditional point estimates; no statistical intervals were established.
 
-```math
-L_{\mathrm{dyn}}=0.5\,\mathrm{MSE}_{\mathrm{all}}+0.5\,\mathrm{MSE}_{\mathrm{distal}\ z}.
-```
+The training gate is on position error and passes, but the residual analysis does not stop there. A damped sinusoid fitted to the farthest well-seen band gives a median damping ratio of 0.069 in the model against 0.173 measured at 0.30 m. At 0.50 m the model agrees except for the roll-270 takes, which it overdamps. Diagnostic refits outside the lifecycle added a friction (Jenkins) branch, air drag or a third Maxwell branch. Friction and drag leave the 0.30 m damping unchanged, and the third branch lowers the objective only by suppressing the 0.30 m swing. A release 30–40 ms later than detected fits the large-lift 0.30 m takes better and explains about a fifth of the objective, but not the dynamics: the swing stays about 12 % too fast and damped at half the measured rate. The remaining candidates, namely amplitude-dependent stiffness and dissipation, dissipation in the clamp and the hand release, called for new experiments rather than more parameters (Stage 6).
 
-Both terms use a 4 mm coordinate scale and the same 28 scored frames. The distal term uses z at 130, 140 and 150 mm along the cable, preserving sensitivity to oscillation near the free end. This is a changed scoring protocol from A/B; compare B* with C under it rather than interpreting all four objectives as the same quantity. [Evaluator](../examples/cable_calibration/backends/staged_evaluator.py)
+The second session answered them from the measurements alone, before any model was run. At 0.30 m the damping ratio was 0.14–0.17 at every lift from 20 to 200 mm, thread cuts damped like hand releases, and the cable next to the clamp showed no motion at the swing frequency that mattered: the missing damping belongs to the material model. The same session's 0.30 m swings were 8–10 % faster than the first session's, at or above the model, so the frequency gap depends on the clamping, whose free length was not measured. A new experiment can thus move a gap from one explanation to another without a refit; record the quantities that decide between the remaining ones, here the free length of every clamping. [Added experiments](../examples/cable_3d/TUNING-SPEC.md#added-release-experiments-recorded-2026-12-03-checked-2026-12-07)
 
-The SLS model places a relaxing Maxwell branch in parallel with the long-time bending stiffness. Freeze EI∞ at B's 0.00222896 N m² and the shared angle at +0.29056°, set the old physical viscous bending damping to zero, and search ΔEI over 0.001–0.009 N m² and τ over 0.015–0.1 s on logarithmic scales. Initialize the internal state using the observed pre-release history. C gives ΔEI = 0.00269861 N m² and τ = 0.0343552 s, so the instantaneous rigidity EI₀ = EI∞ + ΔEI is 0.00492757 N m². These are conditional point estimates; no statistical intervals were established.
-
-| Model | left static RMSE (mm) | right static RMSE (mm) | dynamic RMSE / maximum (mm) |
-|---|---:|---:|---:|
-| Initial baseline | 3.486 | 0.421 | 6.366 / 25.127 |
-| A | 0.699 | 2.395 | 3.230 / 12.084 |
-| B | 0.238 | 0.887 | 1.617 / 9.016 |
-| B* | — | — | 1.598 / 9.353 |
-| C | 0.241 | 0.886 | 0.844 / 3.203 |
-
-These are coordinate errors under the declared masks; C's static values are separate checks after the dynamic fit. The comparable B* → C objective falls from 0.509257 to 0.122177, a 76.0% reduction. The first trough/peak timing improves to 0.08/0.16 s, but later peak intervals of 0.20/0.18 s still differ from the measured 0.16/0.16 s. Use this improvement as evidence for the model within the observed window, while retaining the unresolved timing and transfer questions. [Scores and parameters](../examples/cable_calibration/README.md#3-progress-and-the-reason-for-each-model-change)
-
-The completed example covers no-plug fitting, static rechecks and numerical qualification. Its observations were used to estimate parameters and choose the model, so these results establish fit quality under the stated conditions; independent response validation remains a separate requirement. The [archive check](../examples/cable_calibration/README.md#1-verify-the-reported-results-without-simulation) reproduces the reported scores from saved predictions and processed observations on the CPU.
+Both runs ended `unvalidated`: every training-side check passed, and validation is external to the lifecycle. Their observations were used to estimate parameters and choose the model, so these results establish fit quality under the stated conditions. `python -m examples.cable_3d.verify` rebuilds both stages from the bundled data, requires the identities the runs recorded and re-scores the archived predictions on the CPU; `python -m examples.cable_3d.replay` re-simulates selected takes with the reference rods. [Decisions and runs](../examples/cable_3d/TUNING-SPEC.md)
 
 ### Stage 8 Independent response prediction
 
@@ -463,6 +455,12 @@ Separate any observation prefix used for initialization from the prediction-scor
 Report both coverage and width for prediction intervals, specifying whether observation noise or model discrepancy is included. Resampling should preserve complete trajectories or experimental groups when neighboring frames are correlated. Once Stage 8 results inform revisions, they become development evidence. A revised model needs new independent testing or an explicit validation limitation. Keep Stage 10 sealed task data outside parameter, model, randomization-range, controller, and threshold selection.
 
 Use the errors, residuals, and interval evidence under new conditions to decide whether to use the frozen candidate, restrict its applicability, or revise the model.
+
+#### Cable example: predicting a held-out free length
+
+The experiment plan sealed every 0.40 m take for validation, and the Tuning never received them. The validation protocol and thresholds were frozen before any held-out result: material and rest-shape parameters from S2 unchanged, the clamp-to-first-band distance by the same rule, and only each take's clamp roll refitted on a grid, because the cable is re-clamped and the roll constant per free length cannot be predicted (Stage 6). Before the clamp tilt was added, the prediction of the 12 static shapes passed blind, with a worst take of 15.7 mm point RMS and 27.6 mm maximum error. The tilt was added after that result had been seen, so the second pass, with a worst take of 12.6 mm and 15.1 mm and condition mean shapes of 3.5–10.0 mm, is a consistency check, not an independent test. The refitted rolls, −5° to −19.5° and mostly a common −12.6°, absorb part of the mismatch.
+
+The 0.40 m release motion and the records with a tip mass remain unused, so the release dynamics of S3 have no independent validation yet. The study has no task-level acceptance data for Stage 10.
 
 ### Stage 9 Transfer strategy design
 
@@ -533,5 +531,5 @@ Increase the search budget if candidates are still improving and the current bud
 
 - [Run and assemble a calibration](quickstart.md).
 - [Member interfaces, lifecycle, and result contracts](integration-guide.md).
-- [Cable experiments, numerical scope, and reproduction](../examples/cable_calibration/README.md).
-- [Cable experimental specification](../examples/cable_calibration/TUNING-SPEC.md).
+- [Cable experiments, numerical scope, and reproduction](../examples/cable_3d/README.md).
+- [Cable specification and decision record](../examples/cable_3d/TUNING-SPEC.md).

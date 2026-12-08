@@ -1,0 +1,9 @@
+{
+  "approved_by_user": true,
+  "approved_on": "2026-11-18",
+  "take_point_rms_m": 0.017,
+  "take_max_point_error_m": 0.032,
+  "condition_point_rms_m": 0.011,
+  "holdout_protocol": "freeze all material and rest-shape parameters from S2; at 0.40 m refit only the four per-condition roll corrections; clamp distance from the tip-band rule (free length minus tracked arc)",
+  "basis": "worst development values of the reference-rod S2 fit (16.9 / 31.2 / 10.1 mm), rounded up"
+}

@@ -38,7 +38,7 @@ Keep physical definitions, evidence, and dependencies in the [parameter registry
 
 See {py:class}`~newton_calibration.Template`.
 
-The quickstart's sliding example uses `SolverXPBD` on the CPU with a 1/480 s timestep, eight iterations, and float32 state. It fixes gravity with `fixed_parameters={"gravity": 9.81}` and independently checks a 1/960 s timestep and 16 iterations. The adapter consumes these settings when constructing and stepping the Newton solver. A robot environment must also consume the control period and command sequence explicitly. A cable SLS environment must preserve pre-release history and internal-state initialization conditions. [Sliding configuration](../examples/box_friction_calibration/run.py) · [Cable factory](../examples/cable_calibration/run.py)
+The quickstart's sliding example uses `SolverXPBD` on the CPU with a 1/480 s timestep, eight iterations, and float32 state. It fixes gravity with `fixed_parameters={"gravity": 9.81}` and independently checks a 1/960 s timestep and 16 iterations. The adapter consumes these settings when constructing and stepping the Newton solver. A robot environment must also consume the control period and command sequence explicitly. A viscoelastic cable environment must start each candidate from a defined internal state and reproduce the measured history before the scored window; the cable release stage drives the measured hand path from the lift to the release. [Sliding configuration](../examples/box_friction_calibration/run.py) · [Cable release factory](../examples/cable_3d/s3.py)
 
 [Lifecycle and analysis scope](#lifecycle-and-analysis-scope) explains qualification scope and tolerance scaling.
 
@@ -46,7 +46,7 @@ The quickstart's sliding example uses `SolverXPBD` on the CPU with a 1/480 s tim
 
 See {py:class}`~newton_calibration.Asset`, {py:class}`~newton_calibration.Environment`, and {py:class}`~newton_calibration.Trace`.
 
-The quickstart's `SlidingAsset` constructs a Newton model and `SolverXPBD` through their public APIs. The package's `newton_calibration.examples` module also exports NumPy-based `SlidingAsset` and `OscillatorAsset` demo adapters. The cable factory connects the measured cable study to its pinned solver. [Newton sliding adapter](../examples/box_friction_calibration/backend.py) · [NumPy demo exports](../newton_calibration/examples.py) · [Cable factory](../examples/cable_calibration/run.py)
+The quickstart's `SlidingAsset` constructs a Newton model and `SolverXPBD` through their public APIs. The package's `newton_calibration.examples` module also exports NumPy-based `SlidingAsset` and `OscillatorAsset` demo adapters. The cable factories connect the measured cable study to its float64 reference rods and, for the deployment check, to Newton `SolverVBD`. [Newton sliding adapter](../examples/box_friction_calibration/backend.py) · [NumPy demo exports](../newton_calibration/examples.py) · [Cable factory](../examples/cable_3d/run.py)
 
 ## BatchEnvironment, Rollout, and Episode execute candidates
 

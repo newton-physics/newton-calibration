@@ -43,7 +43,9 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install CPU dependencies
-        run: uv sync --locked --python "${{ matrix.python }}" --extra cma --extra cable --extra dev
+        # The rod extra (JAX) installs on Python 3.12 or later only; on 3.11 the
+        # cable reference-rod tests report themselves as skipped.
+        run: uv sync --locked --python "${{ matrix.python }}" --extra cma --extra cable --extra rod --extra dev
       - name: Repository checks
         run: uv run --no-sync pre-commit run --all-files
       - name: Core behavior
@@ -69,8 +71,6 @@ jobs:
           path: coverage.xml
           retention-days: 1
           overwrite: true
-      - name: Archived evidence
-        run: uv run --no-sync -m examples.cable_calibration.verify
       - name: Synthetic calibration demos
         run: |
           uv run --no-sync newton-calibration demo --case sliding --optimizer grid --workspace "$RUNNER_TEMP/sliding"
@@ -86,6 +86,34 @@ jobs:
           $run newton-calibration demo --case sliding --optimizer grid --workspace "$RUNNER_TEMP/wheel-sliding"
           $run python -m newton_calibration.migrate_asset "$GITHUB_WORKSPACE/newton_calibration/tests/fixtures/legacy-sliding-asset.json" migrated.json
           $run python -c "from newton_calibration.examples import SlidingAsset; assert SlidingAsset({}).reload('migrated.json').baseline_parameters['friction'] == 0.35"
+
+  cable-example:
+    name: Cable example (reference-rod replay)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Harden the runner (Audit all outbound calls)
+        uses: step-security/harden-runner@46b06cea07f9e64621fdf066ba77ac6915163d43  # v2.22.3
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@8e8c483db84b4bee98b60c0593521ed34d9990e8  # v6.0.1
+        with:
+          persist-credentials: false
+      - name: Install uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
+        with:
+          version: "0.13.5"
+          prune-cache: true
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405  # v6.2.0
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: uv sync --locked --python 3.12 --extra rod
+      - name: Archived records, no simulation
+        run: uv run --no-sync -m examples.cable_3d.verify
+      - name: Reference-rod replay
+        run: uv run --no-sync -m examples.cable_3d.replay
 
   codecov-upload:
     name: Upload coverage to Codecov

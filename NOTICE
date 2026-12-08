@@ -4,15 +4,9 @@ This repository includes TaskTuning code contributed by Lightwheel.
 Copyright 2026 Lightwheel.
 Lightwheel's original code is contributed under the Apache License, Version 2.0.
 
-The cable example contains an adaptation patch derived from Newton.
-Its upstream notices and license are retained in
-examples/cable_calibration/solver/NEWTON-LICENSE.md.
-Source revisions and hashes are recorded alongside the patch.
-
-Archived cable observations, outputs and reports retain their provenance.
-Historical experimental results are not new validation results for this seed.
+The cable example bundles processed motion-capture observations and archived
+run records; their provenance is described in examples/cable_3d/data/README.md.
 
 Project documentation is licensed under Creative Commons Attribution 4.0
 International; see LICENSE-DOCS. Bundled software example fixtures, including
-archived observations, outputs, reports, and solver adaptations, retain their
-Apache-2.0 terms.
+processed observations and archived run records, are under Apache-2.0.
