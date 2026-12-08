@@ -15,8 +15,8 @@ G1 is one adapter for the shared
 [`newton_calibration.world_model`](../../docs/world-model-calibration.md)
 workflow. Use `python -m examples.wm_calibration.run` with
 `--config examples/wm_calibration/configs/g1.json`; switching that file to
-`go2.json` selects the GO2 example. Both profiles use the same timing and
-training recipe. The older G1 entry point below remains available.
+`franka.json` selects the Franka FR3 example. Both profiles use the same timing
+and training recipe. The older G1 entry point below remains available.
 
 ## Selected settings
 

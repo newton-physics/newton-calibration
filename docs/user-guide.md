@@ -97,7 +97,7 @@ Use a fresh instance for each run. Do not call `prepare()` followed by `run()` o
 For differentiable learned dynamics, the experimental
 [`newton_calibration.world_model`](world-model-calibration.md) module supplies
 shared configuration, WM learning, and fixed-update parameter identification.
-G1 and GO2 are example adapters, with the same training recipe and separate
+G1 and Franka are example adapters, with the same training recipe and separate
 data/model contracts. New systems supply an adapter and JSON profile without
 adding a robot name to the shared optimizer.
 

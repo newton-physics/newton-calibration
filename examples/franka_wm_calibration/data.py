@@ -230,7 +230,7 @@ class CorpusWriter:
 class Trajectories:
     """Read selected fine-step episodes through a bounded memory-map cache."""
 
-    def __init__(self, root, splits=None, *, robot_ids=None, load_theta=False, verify_files=False):
+    def __init__(self, root, splits=None, *, robot_ids=None, load_theta=False, verify_files=False, preload=False):
         self.root = Path(root)
         self.manifest = json.loads((self.root / "manifest.json").read_text())
         manifest = self.manifest
@@ -297,14 +297,55 @@ class Trajectories:
             {"manifest": self.corpus_sha256, "table": self.table_sha256, "theta": self._theta_sha256}
         )
         self._cache = OrderedDict()
+        self._preloaded_states = None
+        self._preloaded_actions = None
+        self._preloaded_list = None
         if verify_files:
             self._verify_arrays()
+        if preload and self.episodes:
+            self._preload_arrays()
 
     def _verify_arrays(self):
         for episode in self.episodes:
             for name in ("states", "actions"):
                 if sha256_file(_inside(self.root, episode[name])) != episode["sha256"][name]:
                     raise ValueError(f"Corpus array SHA mismatch: {episode['episode_id']} {name}")
+
+    def _validate_episode_arrays(self, record, states, actions):
+        if states.shape != (int(record["physics_steps"]) + 1, STATE_DIM):
+            raise ValueError("Episode states must have allocated shape (physics_steps+1,14)")
+        if actions.shape != (int(record["physics_steps"]), ACTION_DIM):
+            raise ValueError("Episode actions must have allocated shape (physics_steps,7)")
+        if states.dtype != np.float32 or actions.dtype != np.float32:
+            raise ValueError("Corpus arrays must use float32")
+
+    def _preload_arrays(self):
+        """Load selected episode arrays into immutable memory for lock-free sampling."""
+        capacities = {int(record["physics_steps"]) for record in self.episodes}
+        if len(capacities) == 1:
+            capacity = next(iter(capacities))
+            all_states = np.empty((len(self.episodes), capacity + 1, STATE_DIM), dtype=np.float32)
+            all_actions = np.empty((len(self.episodes), capacity, ACTION_DIM), dtype=np.float32)
+            for index, record in enumerate(self.episodes):
+                states = np.load(_inside(self.root, record["states"]), allow_pickle=False)
+                actions = np.load(_inside(self.root, record["actions"]), allow_pickle=False)
+                self._validate_episode_arrays(record, states, actions)
+                all_states[index] = states
+                all_actions[index] = actions
+            all_states.setflags(write=False)
+            all_actions.setflags(write=False)
+            self._preloaded_states = all_states
+            self._preloaded_actions = all_actions
+            return
+        loaded = []
+        for record in self.episodes:
+            states = np.load(_inside(self.root, record["states"]), allow_pickle=False)
+            actions = np.load(_inside(self.root, record["actions"]), allow_pickle=False)
+            self._validate_episode_arrays(record, states, actions)
+            states.setflags(write=False)
+            actions.setflags(write=False)
+            loaded.append((states, actions))
+        self._preloaded_list = loaded
 
     def _arrays(self, trajectory):
         trajectory = int(trajectory)
@@ -316,12 +357,7 @@ class Trajectories:
             np.load(_inside(self.root, record[name]), mmap_mode="r", allow_pickle=False)
             for name in ("states", "actions")
         )
-        if states.shape != (int(record["physics_steps"]) + 1, STATE_DIM):
-            raise ValueError("Episode states must have allocated shape (physics_steps+1,14)")
-        if actions.shape != (int(record["physics_steps"]), ACTION_DIM):
-            raise ValueError("Episode actions must have allocated shape (physics_steps,7)")
-        if states.dtype != np.float32 or actions.dtype != np.float32:
-            raise ValueError("Corpus arrays must use float32")
+        self._validate_episode_arrays(record, states, actions)
         self._cache[trajectory] = states, actions
         if len(self._cache) > 32:
             self._cache.popitem(last=False)
@@ -341,11 +377,17 @@ class Trajectories:
             raise ValueError("Invalid trajectory/start indices")
         if np.any(start < 0) or np.any(start >= counts[traj]):
             raise ValueError("Window start out of range")
+        if self._preloaded_states is not None:
+            states = np.ascontiguousarray(self._preloaded_states[traj[:, None], start[:, None] + np.arange(W + 1)])
+            actions = np.ascontiguousarray(self._preloaded_actions[traj[:, None], start[:, None] + np.arange(W)])
+            return states, actions, np.ascontiguousarray(self.config_ids[traj])
         states = np.empty((len(traj), W + 1, STATE_DIM), dtype=np.float32)
         actions = np.empty((len(traj), W, ACTION_DIM), dtype=np.float32)
         for trajectory in np.unique(traj):
             mask = traj == trajectory
-            state, action = self._arrays(trajectory)
+            state, action = (
+                self._preloaded_list[int(trajectory)] if self._preloaded_list is not None else self._arrays(trajectory)
+            )
             rows = start[mask, None]
             states[mask] = state[rows + np.arange(W + 1)]
             actions[mask] = action[rows + np.arange(W)]

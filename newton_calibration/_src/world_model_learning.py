@@ -89,11 +89,16 @@ def world_model_learning_rate(update: int, settings: Mapping[str, Any]) -> float
     """
     if not 1 <= update <= settings["max_updates"]:
         raise ValueError("Scheduled update outside attempted update budget")
-    warmup = settings["warmup_updates"]
+    warmup = settings.get("warmup_updates", 0)
+    if isinstance(warmup, bool) or not isinstance(warmup, int) or warmup < 0:
+        raise ValueError("warmup_updates must be a nonnegative integer")
     if warmup and update <= warmup:
         return update / warmup
-    if settings["lr_schedule"] == "constant":
+    schedule = settings.get("lr_schedule", "constant")
+    if schedule == "constant":
         return 1.0
+    if schedule != "cosine":
+        raise ValueError(f"Unsupported lr_schedule: {schedule}")
     peak = max(warmup, 1)
     if settings["max_updates"] == peak:
         return 1.0
@@ -107,8 +112,8 @@ def fit_world_model_normalizers(
     data: Any,
     *,
     theta_for_configs: Callable,
-    unflatten_state: Callable,
-    state_difference: Callable,
+    unflatten_state: Callable | None = None,
+    state_difference: Callable | None = None,
     device: Any,
     samples: int = 4_000_000,
     chunk: int = 100_000,
@@ -117,11 +122,14 @@ def fit_world_model_normalizers(
     """Fit experimental world-model normalizers from seeded training samples.
 
     Args:
-        model: Model with input/output normalizers and an ``inputs`` method.
+        model: Model with input/output normalizers, an ``inputs`` method, and
+            optionally a ``state_space`` providing default state algebra hooks.
         data: Dataset whose ``sample(batch, window, rng)`` returns NumPy arrays.
         theta_for_configs: Map NumPy configuration IDs to device parameter tensors.
-        unflatten_state: Convert flat device states to the model's state algebra.
-        state_difference: Compute the model's supervised state difference.
+        unflatten_state: Optional converter from flat device states to the state
+            algebra. Defaults to ``model.state_space.unflatten``.
+        state_difference: Optional state increment ``(initial, following)``.
+            Defaults to ``model.state_space.state_difference``.
         device: Torch device receiving sampled states and actions.
         samples: Number of sampled one-step transitions.
         chunk: Transitions per normalizer update.
@@ -131,15 +139,17 @@ def fit_world_model_normalizers(
 
     if samples < 1 or chunk < 1:
         raise ValueError("Normalizer samples and chunk must be positive")
+    unflatten = unflatten_state if unflatten_state is not None else model.state_space.unflatten
+    difference = state_difference if state_difference is not None else model.state_space.state_difference
     rng = np.random.default_rng(seed)
     with torch.no_grad():
         for lo in range(0, samples, chunk):
             states, actions, configs = data.sample(min(chunk, samples - lo), 1, rng)
             states, actions = torch.from_numpy(states).to(device), torch.from_numpy(actions).to(device)
-            first, second = unflatten_state(states[:, 0]), unflatten_state(states[:, 1])
+            first, second = unflatten(states[:, 0]), unflatten(states[:, 1])
             theta = theta_for_configs(configs)
             model.in_norm.update(model.inputs(first, actions[:, 0], theta))
-            model.out_norm.update(state_difference(first, second))
+            model.out_norm.update(difference(first, second))
 
 
 def world_model_evaluation_sets(
@@ -173,7 +183,7 @@ def evaluate_world_model(
     sets: Mapping,
     *,
     theta_for_configs: Callable,
-    rmse_parts: Callable,
+    rmse_parts: Callable | None = None,
     device: Any,
     window: int,
     batch: int = 4096,
@@ -185,13 +195,15 @@ def evaluate_world_model(
         data: Dataset exposing ``gather(trajectories, starts, horizon)``.
         sets: Selected windows returned by :func:`world_model_evaluation_sets`.
         theta_for_configs: Map NumPy configuration IDs to device parameter tensors.
-        rmse_parts: Return named squared errors with batch/time leading dimensions.
+        rmse_parts: Optional diagnostic squared-error callable. Defaults to
+            ``model.state_space.rmse_parts``.
         device: Torch device receiving sampled states and actions.
         window: Horizon whose summed normalized error selects the checkpoint.
         batch: Evaluation batch size; fixes floating-point reduction grouping.
     """
     import torch
 
+    parts_fn = rmse_parts if rmse_parts is not None else model.state_space.rmse_parts
     result = {}
     with torch.no_grad():
         for trajectories, starts, horizon in sets.values():
@@ -202,7 +214,7 @@ def evaluate_world_model(
                 prediction = model.rollout(states[:, 0], actions, theta_for_configs(configs))
                 if horizon == window:
                     sums["loss"] = sums.get("loss", 0.0) + float(model.errors(prediction, states[:, 1:]).sum(1).sum())
-                for name, value in rmse_parts(prediction, states[:, 1:]).items():
+                for name, value in parts_fn(prediction, states[:, 1:]).items():
                     if horizon > 1:
                         sums[f"{name}@{horizon}"] = sums.get(f"{name}@{horizon}", 0.0) + float(value.mean(1).sum())
                         sums[f"{name}_end@{horizon}"] = sums.get(f"{name}_end@{horizon}", 0.0) + float(

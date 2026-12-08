@@ -39,7 +39,7 @@ API Reference
 Experimental world-model workflow
 ---------------------------------
 
-Every callable in this domain module is experimental; its adapter contract
+Every symbol in this domain module is experimental; its adapter contract
 may change without the normal deprecation period. See the
 :doc:`../world-model-calibration` guide.
 
@@ -49,18 +49,22 @@ may change without the normal deprecation period. See the
    :toctree: _generated
    :nosignatures:
 
-   attach_robot_profile
+   EuclideanStateSpace
+   StateSpace
+   attach_profile
    collect_world_model_data
-   effective_robot_profile
-   fit_world_model_parameters
-   load_robot_adapter
-   load_robot_profile
-   robot_profile_defaults
-   robot_profile_identity
-   robot_runtime_options
-   validate_robot_profile
+   create_world_model
+   dense_world_model_loss
+   effective_profile
    evaluate_world_model
    fit_world_model_normalizers
+   fit_world_model_parameters
+   load_adapter
+   load_profile
+   profile_defaults
+   profile_identity
    run_world_model_training
+   runtime_options
+   validate_profile
    world_model_evaluation_sets
    world_model_learning_rate

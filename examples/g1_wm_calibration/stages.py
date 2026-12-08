@@ -72,10 +72,10 @@ def check(args) -> dict:
         "controller_present": paths["policy"].is_file(),
         "assets_present": all(paths[name].exists() for name in ("usd", "mjcf", "motions")),
     }
-    if getattr(args, "robot_profile", None):
+    if getattr(args, "profile", None):
         from examples.wm_calibration.config import profile_identity
 
-        result["robot_profile"] = profile_identity(args.robot_profile)
+        result["profile_identity"] = profile_identity(args.profile)
     if paths["model"].is_file():
         from .model import load_world_model
 
@@ -105,7 +105,7 @@ def import_data(args) -> dict:
     _copy_identical(output / "probe_env.json", paths["probe"])
     _copy_identical(output / "configs/configs.npz", paths["configs"])
     rows = {}
-    for robot in args.robots:
+    for robot in args.targets:
         base = output if robot == 0 else output / f"real_robots/r{robot}"
         raw = base / "data_2ms/real" if robot == 0 else base / "data_2ms"
         configs = output / "configs/configs.npz" if robot == 0 else base / "configs.npz"
@@ -168,7 +168,7 @@ def prepare(args) -> dict:
     if manifest_source is None and (workspace / "input_source.json").exists():
         manifest_source = Path(read_json(workspace / "input_source.json")["window_manifests"])
     result = {}
-    for robot in args.robots:
+    for robot in args.targets:
         dataset = DenseTrajectories(
             workspace / f"data/targets/r{robot}", workspace / f"configs/r{robot}/configs.npz", clips=clips
         )
@@ -199,10 +199,12 @@ def train_wm(args) -> dict:
     paths = layout(args)
     workspace = paths["workspace"]
     destination = workspace / "weights/training"
-    profile = getattr(args, "robot_profile", None)
+    if paths["model"].exists():
+        raise FileExistsError(paths["model"])
+    profile = getattr(args, "profile", None)
     options = {}
     if profile is not None:
-        options = {"floor_scale": profile["world_model"]["floor_scale"], "robot_profile": profile}
+        options = {"floor_scale": profile["world_model"]["floor_scale"], "profile": profile}
     result = train_world_model(
         workspace / "data/wm",
         paths["configs"],
@@ -216,13 +218,13 @@ def train_wm(args) -> dict:
 
 
 def identify(args) -> dict:
-    """Fit each requested robot from Ideal using the frozen world model."""
+    """Fit each requested target from Ideal using the frozen world model."""
     from .calibration import identify as fit
 
     paths = layout(args)
     workspace = paths["workspace"]
     result = {}
-    for robot in args.robots:
+    for robot in args.targets:
         result[str(robot)] = fit(
             workspace / f"data/targets/r{robot}",
             workspace / f"configs/r{robot}/configs.npz",
@@ -233,7 +235,7 @@ def identify(args) -> dict:
             model=paths["model"],
             device=args.device,
             settings=identification_settings(args),
-            robot_profile=getattr(args, "robot_profile", None),
+            profile=getattr(args, "profile", None),
         )
     return result
 
@@ -243,8 +245,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = create_parser()
     args = parser.parse_args(argv)
     validate_args(args, parser)
-    if getattr(args, "robot_profile", None) and args.robot_profile["robot"]["name"] != "g1":
-        parser.error("Other robot profiles must use examples.wm_calibration.run")
+    if getattr(args, "profile", None) and args.profile["system"]["name"] != "g1":
+        parser.error("Other system profiles must use examples.wm_calibration.run")
     functions = {
         "check": check,
         "import-data": import_data,
@@ -257,7 +259,7 @@ def main(argv: list[str] | None = None) -> int:
 
         result = summarize(
             layout(args)["workspace"],
-            args.robots,
+            args.targets,
             rotations=args.rotations,
             score_control_steps=args.score_control_steps,
             window_control_steps=args.window_control_steps,
@@ -266,10 +268,10 @@ def main(argv: list[str] | None = None) -> int:
         result = functions[args.stage](args)
     else:
         parser.error("Simulator and run stages must use examples.g1_wm_calibration.run")
-    if getattr(args, "robot_profile", None):
+    if getattr(args, "profile", None):
         from examples.wm_calibration.config import profile_identity
 
-        result["robot_profile"] = profile_identity(args.robot_profile)
+        result["profile_identity"] = profile_identity(args.profile)
         write_json(layout(args)["workspace"] / "stage_receipts" / f"{args.stage}.json", result)
     print(json.dumps(result, indent=2), flush=True)
     return 0

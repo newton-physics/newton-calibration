@@ -173,7 +173,7 @@ class TestG1WMRecipe(unittest.TestCase):
             root = Path(temporary)
             output = io.StringIO()
             with (
-                patch.object(run.subprocess, "Popen", side_effect=AssertionError("Unexpected child process")),
+                patch("subprocess.Popen", side_effect=AssertionError("Unexpected child process")),
                 redirect_stdout(output),
             ):
                 status = run.main(

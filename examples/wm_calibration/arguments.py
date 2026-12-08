@@ -107,20 +107,28 @@ def create_parser(*, default_config: Path | None = None, require_config: bool = 
         "--config",
         type=Path,
         required=require_config and default_config is None,
-        help="Versioned JSON robot profile selecting a workflow adapter.",
+        help="Versioned JSON system profile selecting a workflow adapter.",
     )
     parser.add_argument("--workspace", type=Path, default=Path("workspace"))
     parser.add_argument("--runtime-python", type=Path, default=Path(sys.executable))
     parser.add_argument("--runtime-root", type=Path, help="Scientific runtime working directory.")
-    parser.add_argument("--assets", type=Path, help="Robot assets used by the selected adapter.")
-    parser.add_argument("--policy", type=Path, help="Frozen robot controller checkpoint.")
+    parser.add_argument("--assets", type=Path, help="System assets used by the selected adapter.")
+    parser.add_argument("--policy", type=Path, help="Frozen controller checkpoint, if required by the adapter.")
     parser.add_argument("--model", type=Path, help="Frozen world model; default: workspace/weights/world_model.pt.")
     parser.add_argument(
-        "--source-workspace", type=Path, help="Existing workspace containing output/ and optional assets."
+        "--source-workspace", type=Path, help="Existing workspace containing recordings and optional assets."
     )
     parser.add_argument("--source-model", type=Path, help="World-model checkpoint to import without retraining.")
-    parser.add_argument("--source-manifests", type=Path, help="Directory containing rN/development.json and fit.json.")
-    parser.add_argument("--robots", type=int, nargs="+", default=list(range(5)))
+    parser.add_argument("--source-manifests", type=Path, help="Directory containing pre-split window manifests.")
+    parser.add_argument(
+        "--targets",
+        "--robots",
+        dest="targets",
+        type=int,
+        nargs="+",
+        default=list(range(5)),
+        help="Target configuration IDs to identify/evaluate.",
+    )
     parser.add_argument("--device", default="cuda:0")
     parser.add_argument("--physics-dt", type=float, default=PHYSICS_DT, help="Physics and observation period [s].")
     parser.add_argument("--control-dt", type=float, default=CONTROL_DT, help="Controller period [s].")
@@ -145,7 +153,7 @@ def create_parser(*, default_config: Path | None = None, require_config: bool = 
 
 def validate_args(args, parser: argparse.ArgumentParser) -> None:
     """Reject invalid values and data/model rates outside this recipe."""
-    profile = getattr(args, "robot_profile", None)
+    profile = getattr(args, "profile", None)
     for name in (
         "steps",
         "batch_size",
@@ -167,10 +175,12 @@ def validate_args(args, parser: argparse.ArgumentParser) -> None:
         parser.error("--adam-betas must be finite and in [0, 1)")
     if args.score_control_steps > args.window_control_steps:
         parser.error("--score-control-steps cannot exceed --window-control-steps")
-    if len(args.robots) != len(set(args.robots)):
-        parser.error("--robots must not contain duplicates")
-    if profile and not set(args.robots) <= set(profile["dataset"]["robots"]):
-        parser.error("--robots must select configurations defined by the robot profile")
+    if len(args.targets) != len(set(args.targets)):
+        parser.error("--targets must not contain duplicates")
+    if profile:
+        allowed_targets = profile.get("dataset", {}).get("targets") or profile.get("dataset", {}).get("robots")
+        if allowed_targets is not None and not set(args.targets) <= set(allowed_targets):
+            parser.error("--targets must select configurations defined by the system profile")
     if args.seed < 0 or args.rotations <= 0:
         parser.error("--seed must be nonnegative and --rotations must be positive")
 
@@ -182,7 +192,7 @@ def identification_settings(args) -> dict:
 
 def world_model_settings(args) -> dict:
     """Return the single continuous world-model training settings."""
-    profile = getattr(args, "robot_profile", None)
+    profile = getattr(args, "profile", None)
     if profile:
         return dict(profile["world_model"]["training"])
     result = dict(WM_TRAINING)

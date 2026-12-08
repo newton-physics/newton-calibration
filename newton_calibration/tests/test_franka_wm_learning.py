@@ -22,7 +22,7 @@ class TestFrankaWorldModelLearning(unittest.TestCase):
     @staticmethod
     def _profile():
         return {
-            "robot": {"name": "franka"},
+            "system": {"name": "franka"},
             "adapter": "examples.franka_wm_calibration.workflow",
             "config_path": "profiles/franka.json",
             "config_sha256": "a" * 64,
@@ -45,22 +45,20 @@ class TestFrankaWorldModelLearning(unittest.TestCase):
         """Normalize every observable and differentiate only the predictions."""
         import torch
 
-        from examples.franka_wm_calibration.wm import ParamWorldModel
+        from examples.franka_wm_calibration.wm import FRANKA_STATE_SPACE
 
-        model = SimpleNamespace(out_norm=SimpleNamespace(std=lambda: torch.ones(14)), error_floor=torch.zeros(14))
         q = torch.ones(2, 3, 7, requires_grad=True)
         dq = torch.full((2, 3, 7), 2.0, requires_grad=True)
-        q_obs = torch.zeros_like(q, requires_grad=True)
-        dq_obs = torch.zeros_like(dq, requires_grad=True)
-        errors = ParamWorldModel.sensor_errors(model, (q, dq), q_obs=q_obs, dq_obs=dq_obs)
+        pred = torch.cat((q, dq), dim=-1)
+        ref = torch.zeros_like(pred, requires_grad=True)
+        errors = FRANKA_STATE_SPACE.observation_errors(
+            pred, ref, output_std=torch.ones(14), error_floor=torch.zeros(14)
+        )
         self.assertTrue(torch.allclose(errors, torch.full((2, 3), 2.5)))
         errors.sum().backward()
         self.assertTrue(torch.allclose(q.grad, torch.full_like(q, 2 / 14)))
         self.assertTrue(torch.allclose(dq.grad, torch.full_like(dq, 4 / 14)))
-        self.assertIsNone(q_obs.grad)
-        self.assertIsNone(dq_obs.grad)
-        full_errors = ParamWorldModel.errors(model, (q.detach(), dq.detach()), torch.zeros(2, 3, 14))
-        self.assertTrue(torch.equal(errors.detach(), full_errors))
+        self.assertIsNone(ref.grad)
 
     def test_normalizers_fit_forward_increments_and_resolve_actual_configuration_ids(self):
         """Fit next-minus-current increments using noncontiguous configuration IDs."""
@@ -68,7 +66,18 @@ class TestFrankaWorldModelLearning(unittest.TestCase):
 
         from examples.franka_wm_calibration.data import timing_metadata
         from examples.franka_wm_calibration.training import fit_norms
-        from examples.franka_wm_calibration.wm import RunningNorm
+
+        class SimpleNorm:
+            def __init__(self, dim):
+                self.mean = torch.zeros(dim)
+                self.count = 0
+
+            def update(self, x):
+                x = x.reshape(-1, x.shape[-1]).float()
+                n = len(x)
+                total = self.count + n
+                self.mean = (self.mean * self.count + x.sum(0)) / total
+                self.count = total
 
         class Data:
             physics_dt, control_dt = 0.002, 0.02
@@ -90,9 +99,9 @@ class TestFrankaWorldModelLearning(unittest.TestCase):
         model = SimpleNamespace(
             physics_dt=0.002,
             control_dt=0.02,
-            in_norm=RunningNorm(98),
-            out_norm=RunningNorm(14, eps=1e-4),
-            inputs=lambda state, action, theta: torch.cat((*state, action, theta), dim=-1),
+            in_norm=SimpleNorm(98),
+            out_norm=SimpleNorm(14),
+            inputs=lambda state, action, theta: torch.cat((state, action, theta), dim=-1),
         )
         fit_norms(model, Data(), "cpu", samples=7, chunk=3)
         self.assertTrue(torch.allclose(model.out_norm.mean, torch.arange(1, 15) * 0.001))
@@ -151,7 +160,7 @@ class TestFrankaWorldModelLearning(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / "model.pt"
             cases = (
-                ({"version": 1, "morphology": "go2", "model_config": config}, "Franka"),
+                ({"version": 1, "morphology": "other", "model_config": config}, "Franka"),
                 ({"version": 1, "morphology": "franka", "model_config": {**config, "theta_dim": 139}}, "dimensions"),
                 ({"version": 1, "morphology": "franka", "model_config": {**config, "physics_dt": 0.005}}, "sampling"),
                 ({"version": 1, "morphology": "franka", "model_config": config, "control_dt": 0.04}, "conflicting"),
@@ -168,7 +177,7 @@ class TestFrankaWorldModelLearning(unittest.TestCase):
 
         from examples.franka_wm_calibration import training
         from examples.franka_wm_calibration.data import sha256_file, timing_metadata
-        from examples.franka_wm_calibration.wm import ERROR_FLOOR, ParamWorldModel, RunningNorm
+        from examples.franka_wm_calibration.wm import ERROR_FLOOR
 
         verified = []
 
@@ -178,7 +187,7 @@ class TestFrankaWorldModelLearning(unittest.TestCase):
             corpus_sha256, data_sha256 = "c" * 64, "d" * 64
             theta = np.zeros((2, 77), np.float32)
 
-            def __init__(self, root, splits, *, load_theta, verify_files):
+            def __init__(self, root, splits, *, load_theta, verify_files, preload=False):
                 self.config_ids = np.array([10 if "train" in splits else 42], np.int64)
 
             def theta_indices(self, configs):
@@ -202,28 +211,44 @@ class TestFrankaWorldModelLearning(unittest.TestCase):
             def verify_unchanged(self):
                 verified.append(int(self.config_ids[0]))
 
-        class Model(torch.nn.Module):
-            inputs = ParamWorldModel.inputs
-            errors = ParamWorldModel.errors
+        class SimpleNorm(torch.nn.Module):
+            def __init__(self, dim, eps=1e-2):
+                super().__init__()
+                self.register_buffer("mean", torch.zeros(dim))
+                self.register_buffer("var", torch.ones(dim))
+                self.eps = eps
 
+            def update(self, x):
+                pass
+
+            def std(self):
+                return (self.var + self.eps**2).sqrt()
+
+        class Model(torch.nn.Module):
             def __init__(self, *, theta_dim, floor_scale, physics_dt, control_dt):
                 super().__init__()
                 self.theta_dim, self.floor_scale = theta_dim, floor_scale
                 self.physics_dt, self.control_dt = physics_dt, control_dt
                 self.weight = torch.nn.Parameter(torch.tensor(0.0))
-                self.in_norm, self.out_norm = RunningNorm(98), RunningNorm(14, eps=1e-4)
-                self.register_buffer("error_floor", ERROR_FLOOR * floor_scale)
+                self.in_norm, self.out_norm = SimpleNorm(98), SimpleNorm(14, eps=1e-4)
+                self.register_buffer("error_floor", torch.tensor(ERROR_FLOOR) * floor_scale)
+
+            def inputs(self, state, action, theta):
+                return torch.cat((state, action, theta), dim=-1)
 
             def trainable_parameters(self):
                 return self.parameters()
 
             def model_config(self):
-                return {"morphology": "franka", "theta_dim": self.theta_dim, "state_dim": 14}
+                return {"system": "franka", "theta_dim": self.theta_dim, "state_dim": 14}
 
             def rollout(self, initial, actions, theta):
                 increment = self.weight * actions[..., :1].cumsum(1)
-                states = initial[:, None] + increment
-                return states.split(7, dim=-1)
+                return initial[:, None] + increment
+
+            def errors(self, prediction, target):
+                std = torch.maximum(self.out_norm.std(), self.error_floor)
+                return ((target - prediction) / std).square().mean(-1)
 
         overrides = {
             "max_updates": 3,
@@ -292,8 +317,8 @@ class TestFrankaWorldModelLearning(unittest.TestCase):
                 restored.requires_grad_(False)
                 theta = theta.requires_grad_()
                 actual = restored.rollout(initial, actions, theta)
-                self.assertEqual(tuple(actual[0].shape), (2, 2, 7))
-                self.assertTrue(all(torch.equal(a, b) for a, b in zip(expected, actual, strict=True)))
+                self.assertEqual(tuple(actual.shape), (2, 2, 14))
+                self.assertTrue(torch.equal(actual, expected))
                 restored.errors(actual, torch.zeros(2, 2, 14)).sum().backward()
                 self.assertEqual(theta.grad.shape, (2, 77))
                 self.assertTrue(bool(torch.isfinite(theta.grad).all()))

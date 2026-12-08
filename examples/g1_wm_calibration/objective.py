@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # ruff: noqa: PLC0415
 
-"""Sensor-only SysID scoring with a complete differentiable state rollout."""
+"""G1 sensor-only observation residual delegating chunked rollout to the shared loss."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
 
-import numpy as np
+from newton_calibration.world_model import dense_world_model_loss
 
 __all__ = [
     "SensorObservations",
@@ -52,12 +52,7 @@ class SensorObservations:
 
 
 def synthetic_sensor_observations(flat_states):
-    """Adapt simulator state targets to ideal noiseless sensor proxies once.
-
-    The reference root orientation is used only to construct body-frame gyro.
-    It is never passed as a supervised target to the sensor loss. Real IMU
-    measurements must first be calibrated into the pelvis frame.
-    """
+    """Adapt simulator state targets to ideal noiseless sensor proxies once."""
     import torch
     from isaaclab_tasks.contrib.g1_tracking.tracking import unflatten_state
 
@@ -67,11 +62,7 @@ def synthetic_sensor_observations(flat_states):
 
 
 def sensor_observable_errors(prediction, *, gyro_obs, q_obs, dq_obs, output_std, error_floor):
-    """Return per-step normalized gyro3/q29/dq29 SSE divided by 70.
-
-    Predicted rotation and angular velocity both retain their gradients.
-    Original full-state output scales 9:70 remain frozen for SysID.
-    """
+    """Return per-step normalized gyro3/q29/dq29 SSE divided by 70."""
     import torch
 
     _, rotation, _, omega, q, dq = prediction
@@ -86,41 +77,5 @@ def sensor_observable_errors(prediction, *, gyro_obs, q_obs, dq_obs, output_std,
 
 
 def dense_loss(model, data, traj, starts, theta, device, *, window=32, grad=False, chunk=512):
-    """Score native 500 Hz windows; optionally accumulate normalized gradients.
-
-    With ``grad=True`` each chunk backpropagates its sum divided by the total
-    number of windows. This exactly preserves the complete-batch mean gradient
-    while bounding rollout memory. The caller owns zeroing ``theta.grad``.
-    """
-    import torch
-
-    traj, starts = np.asarray(traj), np.asarray(starts)
-    if len(traj) == 0 or starts.shape != traj.shape or chunk < 1:
-        raise ValueError("A nonempty window batch and positive chunk size are required")
-    total = 0.0
-    with torch.set_grad_enabled(grad):
-        for lo in range(0, len(traj), chunk):
-            batch = data.load_batch(traj[lo : lo + chunk], starts[lo : lo + chunk], W=window)
-            if tuple(batch.reference_steps) != tuple(range(1, window + 1)):
-                raise ValueError("Dense scoring requires every original 2 ms endpoint")
-            state0 = torch.from_numpy(batch.state0).to(device)
-            actions = torch.from_numpy(batch.fine_actions).to(device)
-            reference = torch.from_numpy(batch.references).to(device)
-            prediction = model.rollout(state0, actions, theta.expand(len(state0), -1))
-            observed = synthetic_sensor_observations(reference)
-            errors = sensor_observable_errors(
-                prediction,
-                gyro_obs=observed.gyro_obs,
-                q_obs=observed.q_obs,
-                dq_obs=observed.dq_obs,
-                output_std=model.out_norm.std(),
-                error_floor=model.error_floor,
-            )
-            values = errors.sum(1)
-            if grad:
-                (values.sum() / len(traj)).backward()
-            total += float(values.detach().sum())
-    value = total / len(traj)
-    if not np.isfinite(value):
-        raise FloatingPointError("Nonfinite dense sensor loss")
-    return value
+    """Score native 500 Hz windows through the shared dense world-model loss."""
+    return dense_world_model_loss(model, data, traj, starts, theta, device, window=window, grad=grad, chunk=chunk)

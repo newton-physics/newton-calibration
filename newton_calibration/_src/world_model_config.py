@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The Newton Developers
 # SPDX-License-Identifier: Apache-2.0
 
-"""Load versioned robot profiles and their explicitly selected workflow adapters."""
+"""Load versioned system profiles and their explicitly selected workflow adapters."""
 
 from __future__ import annotations
 
@@ -13,20 +13,9 @@ import math
 import re
 from pathlib import Path
 
-_PATHS = {
-    "workspace",
-    "runtime_python",
-    "runtime_root",
-    "assets",
-    "policy",
-    "model",
-    "source_workspace",
-    "source_model",
-    "source_manifests",
-}
 _IDENTITY = {"config_path", "config_sha256", "profile_sha256"}
 _IDENTIFICATION = {"steps", "batch_size", "window", "learning_rate", "adam_betas", "adam_epsilon", "seed", "eval_every"}
-_WM = {
+_WM_TRAINING = {
     "window",
     "batch",
     "lr",
@@ -38,18 +27,18 @@ _WM = {
     "seed",
     "prefetch_workers",
 }
-_SCHEMA = {
-    "schema_version": None,
-    "adapter": None,
-    "adapter_options": None,
-    "robot": {"name", "joint_count", "state_dim", "parameter_dim", "sensor_channels", "loss_denominator"},
-    "timing": {"physics_dt", "control_dt"},
-    "identification": _IDENTIFICATION,
-    "world_model": {"training", "floor_scale"},
-    "dataset": {"count", "robots", "train_offsets", "development_windows", "heldout_clips"},
-    "evaluation": {"window_control_steps", "score_control_steps", "rotations"},
-    "paths": _PATHS,
-    "runtime": {"device"},
+_TOP_LEVEL = {
+    "schema_version",
+    "adapter",
+    "adapter_options",
+    "system",
+    "timing",
+    "identification",
+    "world_model",
+    "dataset",
+    "evaluation",
+    "paths",
+    "runtime",
 }
 _DEFAULTS = {
     "schema_version": 1,
@@ -80,8 +69,8 @@ _DEFAULTS = {
         },
         "floor_scale": 0.1,
     },
-    "dataset": {"count": 5, "robots": [0, 1, 2, 3, 4], "train_offsets": [0, 1, 2, 3], "development_windows": 288},
-    "evaluation": {"window_control_steps": 256, "score_control_steps": 100, "rotations": 3},
+    "dataset": {},
+    "evaluation": {},
     "paths": {},
     "runtime": {"device": "cuda:0"},
 }
@@ -91,7 +80,7 @@ def _read(path: Path) -> dict:
     with path.open() as stream:
         value = json.load(stream)
     if not isinstance(value, dict):
-        raise ValueError("Robot configuration must contain a JSON object")
+        raise ValueError("Configuration must contain a JSON object")
     return value
 
 
@@ -137,34 +126,40 @@ def load_adapter(name: str):
 
 
 def validate_profile(profile: dict) -> None:
-    """Validate the shared schema, then ask the adapter to check its robot contract."""
-    _keys(profile, set(_SCHEMA) | _IDENTITY, "configuration")
+    """Validate the system-agnostic schema, then delegate system rules to the adapter."""
+    _keys(profile, _TOP_LEVEL | _IDENTITY, "configuration")
     if type(profile.get("schema_version")) is not int or profile["schema_version"] != 1:
         raise ValueError("schema_version must be 1")
-    for key, allowed in _SCHEMA.items():
-        if allowed is not None:
-            _keys(profile.get(key), allowed, key)
     adapter = load_adapter(profile.get("adapter"))
-    if not isinstance(profile.get("adapter_options", {}), dict):
-        raise ValueError("adapter_options must be an object")
-    robot = profile["robot"]
-    if not isinstance(robot.get("name"), str) or not robot["name"]:
-        raise ValueError("robot.name must be a nonempty string")
-    for key in ("joint_count", "state_dim", "parameter_dim", "loss_denominator"):
-        _positive(robot.get(key), f"robot.{key}", integer=True)
-    channels = robot.get("sensor_channels")
-    if not isinstance(channels, list) or len(channels) != 2:
-        raise ValueError("robot.sensor_channels must contain sensor and full-state loss counts")
-    for value in channels:
-        _positive(value, "robot.sensor_channels", integer=True)
-    if channels[0] > channels[1] or channels[1] != robot["loss_denominator"]:
-        raise ValueError("Sensor channels must fit the full-state loss denominator")
+    for key in ("adapter_options", "dataset", "evaluation", "paths"):
+        if not isinstance(profile.get(key, {}), dict):
+            raise ValueError(f"{key} must be an object")
+    _keys(profile.get("timing"), {"physics_dt", "control_dt"}, "timing")
+    _keys(profile.get("identification"), _IDENTIFICATION, "identification")
+    _keys(profile.get("world_model"), {"training", "floor_scale"}, "world_model")
+    _keys(profile.get("runtime"), {"device"}, "runtime")
+
+    system = profile.get("system")
+    if not isinstance(system, dict):
+        raise ValueError("system must be an object")
+    if not isinstance(system.get("name"), str) or not system["name"]:
+        raise ValueError("system.name must be a nonempty string")
+    for key in ("state_dim", "action_dim", "parameter_dim"):
+        _positive(system.get(key), f"system.{key}", integer=True)
+    obs_channels = system.get("observation_channels", system["state_dim"])
+    loss_denom = system.get("loss_denominator", obs_channels)
+    _positive(obs_channels, "system.observation_channels", integer=True)
+    _positive(loss_denom, "system.loss_denominator", integer=True)
+    if obs_channels > loss_denom:
+        raise ValueError("system.observation_channels cannot exceed system.loss_denominator")
+
     timing = profile["timing"]
     for key in ("physics_dt", "control_dt"):
         _positive(timing.get(key), f"timing.{key}")
     ratio = timing["control_dt"] / timing["physics_dt"]
     if not math.isclose(ratio, round(ratio), rel_tol=0, abs_tol=1e-9) or ratio < 1:
         raise ValueError("control_dt must be a positive integer multiple of physics_dt")
+
     identification = profile["identification"]
     for key in _IDENTIFICATION - {"adam_betas"}:
         _positive(
@@ -183,9 +178,10 @@ def validate_profile(profile: dict) -> None:
         )
     ):
         raise ValueError("identification.adam_betas must contain two finite values in [0, 1)")
-    values = profile["world_model"]["training"]
-    _keys(values, _WM, "world_model.training")
-    for key, value in values.items():
+
+    training = profile["world_model"]["training"]
+    _keys(training, _WM_TRAINING, "world_model.training")
+    for key, value in training.items():
         if key == "fixed_steps":
             if not isinstance(value, bool):
                 raise ValueError("world_model.training.fixed_steps must be a boolean")
@@ -196,32 +192,18 @@ def validate_profile(profile: dict) -> None:
             integer=key not in {"lr", "min_improvement"},
             zero=key in {"seed", "min_improvement"},
         )
-    if values["min_improvement"] >= 1:
+    if training["min_improvement"] >= 1:
         raise ValueError("world_model.training.min_improvement must be less than 1")
     _positive(profile["world_model"]["floor_scale"], "world_model.floor_scale")
-    dataset = profile["dataset"]
-    _positive(dataset["count"], "dataset.count", integer=True)
-    for key in ("robots", "train_offsets"):
-        values = dataset[key]
-        if not isinstance(values, list) or not values:
-            raise ValueError(f"dataset.{key} must be a nonempty list")
-        for value in values:
-            _positive(value, f"dataset.{key}", integer=True, zero=True)
-        if len(values) != len(set(values)):
-            raise ValueError(f"dataset.{key} must not contain duplicates")
-    if len(dataset["robots"]) != dataset["count"]:
-        raise ValueError("dataset.count must match the number of target robot configurations")
-    _positive(dataset["development_windows"], "dataset.development_windows", integer=True)
-    if "heldout_clips" in dataset and (
-        not isinstance(dataset["heldout_clips"], list)
-        or any(not isinstance(name, str) or not name for name in dataset["heldout_clips"])
-    ):
-        raise ValueError("dataset.heldout_clips must contain nonempty clip names")
+
     evaluation = profile["evaluation"]
-    for key, value in evaluation.items():
-        _positive(value, f"evaluation.{key}", integer=True)
-    if evaluation["score_control_steps"] > evaluation["window_control_steps"]:
-        raise ValueError("The evaluation score horizon must fit its window")
+    for key in ("window_control_steps", "score_control_steps", "rotations"):
+        if key in evaluation:
+            _positive(evaluation[key], f"evaluation.{key}", integer=True)
+    if "score_control_steps" in evaluation and "window_control_steps" in evaluation:
+        if evaluation["score_control_steps"] > evaluation["window_control_steps"]:
+            raise ValueError("The evaluation score horizon must fit its window")
+
     for key, value in profile["paths"].items():
         if value is not None and (not isinstance(value, str) or not value):
             raise ValueError(f"paths.{key} must be a nonempty path string or null")
@@ -242,7 +224,7 @@ def load_profile(path: str | Path) -> dict:
     """Merge common and adapter defaults with JSON, resolving paths at the source."""
     source = Path(path).expanduser().resolve()
     overrides = _read(source)
-    _keys(overrides, set(_SCHEMA), "configuration")
+    _keys(overrides, _TOP_LEVEL, "configuration")
     adapter = load_adapter(overrides.get("adapter"))
     default_factory = getattr(adapter, "default_profile", None)
     defaults = default_factory() if callable(default_factory) else {}
@@ -262,11 +244,14 @@ def load_profile(path: str | Path) -> dict:
 
 
 def profile_defaults(profile: dict) -> dict:
-    """Translate a profile into the shared command-line defaults."""
+    """Translate a profile into shared command-line defaults."""
     result = dict(profile["identification"])
     result.update(profile["timing"], **profile["evaluation"], **profile["runtime"])
     result.update({key: Path(value) if value is not None else None for key, value in profile["paths"].items()})
-    result["robots"] = list(profile["dataset"]["robots"])
+    if "targets" in profile["dataset"]:
+        result["targets"] = list(profile["dataset"]["targets"])
+    elif "robots" in profile["dataset"]:
+        result["targets"] = list(profile["dataset"]["robots"])
     training = profile["world_model"]["training"]
     result.update(
         wm_batch_size=training["batch"],
@@ -284,10 +269,9 @@ def effective_profile(args, profile: dict) -> dict:
         for key in result[section]:
             if hasattr(args, key):
                 result[section][key] = getattr(args, key)
-    for key in _PATHS:
-        value = getattr(args, key, None)
-        if value is not None:
-            target = Path(value).expanduser()
+    for key, value in vars(args).items():
+        if isinstance(value, Path) and key not in {"config"}:
+            target = value.expanduser()
             result["paths"][key] = str(target.absolute() if key == "runtime_python" else target.resolve())
     settings = result["world_model"]["training"]
     settings.update(max_updates=args.wm_updates, lr=args.wm_lr)
@@ -304,16 +288,16 @@ def profile_identity(profile: dict | None) -> dict:
     if profile is None:
         return {}
     return {
-        "robot": profile["robot"]["name"],
+        "system": profile["system"]["name"],
         "adapter": profile["adapter"],
-        **{key: profile[key] for key in sorted(_IDENTITY)},
+        **{key: profile[key] for key in sorted(_IDENTITY) if key in profile},
     }
 
 
 def attach_profile(args, profile: dict) -> dict:
     """Bind validated effective settings to an argument namespace."""
-    args.robot_profile = effective_profile(args, profile)
-    return args.robot_profile
+    args.profile = effective_profile(args, profile)
+    return args.profile
 
 
 def runtime_options(args) -> list[str]:
@@ -321,9 +305,9 @@ def runtime_options(args) -> list[str]:
     result = []
     explicit = getattr(args, "_profile_cli_options", ())
     for name, value in vars(args).items():
-        if name in {"stage", "dry_run", "robot_profile"} or name.startswith("_") or value is None:
+        if name in {"stage", "dry_run", "profile"} or name.startswith("_") or value is None:
             continue
-        if getattr(args, "robot_profile", None) and not isinstance(value, Path) and name not in explicit:
+        if getattr(args, "profile", None) and not isinstance(value, Path) and name not in explicit:
             continue
         flag = "--" + name.replace("_", "-")
         if isinstance(value, bool):

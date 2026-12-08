@@ -15,7 +15,7 @@ base, hand and finger inertias retain their nominal values.
 
 Use the [shared scientific runtime](../wm_calibration/runtime.json), with
 Newton, Warp, MuJoCo, Torch and PhysicsNeMo Robotics available. From the
-repository root, select the Franka JSON through the same command as G1/GO2:
+repository root, select the Franka JSON through the same command as G1:
 
 ```bash
 PROFILE=examples/wm_calibration/configs/franka.json
@@ -40,7 +40,7 @@ With `--source-workspace`, `run` first imports a compatible Franka workspace.
 ## Configuration and physical parameters
 
 [franka.json](../wm_calibration/configs/franka.json) uses the same numerical
-training recipe as G1 and GO2:
+training recipe as G1:
 
 | Setting | Value |
 | --- | --- |

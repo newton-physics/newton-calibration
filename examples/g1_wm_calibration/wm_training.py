@@ -50,6 +50,8 @@ def _settings(overrides):
     values.setdefault("eval_seed", 12345)
     values.setdefault("eval_batch", 4096)
     values["lr_schedule"] = "constant"
+    values["warmup_updates"] = 0
+    values.setdefault("min_lr_ratio", 0.1)
     return values
 
 
@@ -139,7 +141,7 @@ def train_world_model(
     device="cuda",
     settings=None,
     floor_scale=0.1,
-    robot_profile=None,
+    profile=None,
 ):
     """Train one continuous stage and publish its selected best checkpoint.
 
@@ -155,13 +157,13 @@ def train_world_model(
     effective = _settings(settings)
     if isinstance(floor_scale, bool) or not math.isfinite(floor_scale) or floor_scale <= 0:
         raise ValueError("World-model error-floor scale must be finite and positive")
-    profile_identity = {}
-    if robot_profile is not None:
+    profile_id = {}
+    if profile is not None:
         from examples.wm_calibration.config import profile_identity as identity
 
-        profile_identity = identity(robot_profile)
-        if robot_profile["robot"]["name"] != "g1":
-            raise ValueError("The G1 world-model trainer requires the G1 robot profile")
+        profile_id = identity(profile)
+        if profile["system"]["name"] != "g1":
+            raise ValueError("The G1 world-model trainer requires the G1 system profile")
     out = Path(out)
     outputs = ("best.pt", "log.json", "run.json", "complete.json", ".training.lock")
     if any((out / name).exists() for name in outputs):
@@ -178,103 +180,105 @@ def train_world_model(
     out.mkdir(parents=True, exist_ok=True)
     lock = out / ".training.lock"
     lock.open("x").close()
-    metadata = {
-        "robot_config": profile_identity,
-        "stage": "training",
-        "settings": effective,
-        "requested_updates": effective["max_updates"],
-        "fixed_steps": effective["fixed_steps"],
-        "early_stopping": not effective["fixed_steps"],
-        "model_config": model.model_config(),
-        "timing": train.timing.to_dict(),
-        "window_seconds": effective["window"] * 0.002,
-        "parameter_count": PARAMETER_COUNT,
-        "corpus": corpus,
-        "corpus_sha256": corpus_sha,
-        "training_objective": "full_state70_mean_window_sum",
-        "optimizer": "fresh_Adam",
-        "normalizer_source": "training_sample_4000000_seed1",
-    }
-    write_json(out / "run.json", metadata)
-    theta_all = torch.as_tensor(train.theta, device=device)
+    try:
+        metadata = {
+            "system_config": profile_id,
+            "stage": "training",
+            "settings": effective,
+            "requested_updates": effective["max_updates"],
+            "fixed_steps": effective["fixed_steps"],
+            "early_stopping": not effective["fixed_steps"],
+            "model_config": model.model_config(),
+            "timing": train.timing.to_dict(),
+            "window_seconds": effective["window"] * 0.002,
+            "parameter_count": PARAMETER_COUNT,
+            "corpus": corpus,
+            "corpus_sha256": corpus_sha,
+            "training_objective": "full_state70_mean_window_sum",
+            "optimizer": "fresh_Adam",
+            "normalizer_source": "training_sample_4000000_seed1",
+        }
+        write_json(out / "run.json", metadata)
+        theta_all = torch.as_tensor(train.theta, device=device)
 
-    def save_best(metrics, at_update, skipped):
-        temporary = out / "best.pt.tmp"
-        torch.save(
-            {
-                "model": model.state_dict(),
-                "model_config": model.model_config(),
-                "stage": "training",
-                "timing": train.timing.to_dict(),
-                "corpus_sha256": corpus_sha,
-                "update": at_update,
-                "metrics": metrics,
-                "training_config": effective,
-                "parameter_count": PARAMETER_COUNT,
-                "skipped_total": skipped,
-            },
-            temporary,
+        def save_best(metrics, at_update, skipped):
+            temporary = out / "best.pt.tmp"
+            torch.save(
+                {
+                    "model": model.state_dict(),
+                    "model_config": model.model_config(),
+                    "stage": "training",
+                    "timing": train.timing.to_dict(),
+                    "corpus_sha256": corpus_sha,
+                    "update": at_update,
+                    "metrics": metrics,
+                    "training_config": effective,
+                    "parameter_count": PARAMETER_COUNT,
+                    "skipped_total": skipped,
+                },
+                temporary,
+            )
+            temporary.replace(out / "best.pt")
+
+        def record_history(log, entry):
+            write_json(out / "log.json", log)
+            print(json.dumps(entry), flush=True)
+
+        result = run_world_model_training(
+            model,
+            train,
+            theta_for_configs=lambda config_ids: theta_all[config_ids],
+            evaluate=lambda: _evaluate(
+                model, test, evaluation_sets, device, effective["window"], batch=effective["eval_batch"]
+            ),
+            save_checkpoint=save_best,
+            record_history=record_history,
+            settings=effective,
+            device=device,
+            progress=lambda update, skipped: print(
+                json.dumps({"event": "progress", "update": update, "skipped_total": skipped}), flush=True
+            ),
         )
-        temporary.replace(out / "best.pt")
-
-    def record_history(log, entry):
-        write_json(out / "log.json", log)
-        print(json.dumps(entry), flush=True)
-
-    result = run_world_model_training(
-        model,
-        train,
-        theta_for_configs=lambda config_ids: theta_all[config_ids],
-        evaluate=lambda: _evaluate(
-            model, test, evaluation_sets, device, effective["window"], batch=effective["eval_batch"]
-        ),
-        save_checkpoint=save_best,
-        record_history=record_history,
-        settings=effective,
-        device=device,
-        progress=lambda update, skipped: print(
-            json.dumps({"event": "progress", "update": update, "skipped_total": skipped}), flush=True
-        ),
-    )
-    log, best = result["log"], result["best_development_loss"]
-    update, skipped = result["attempted_updates"], result["skipped_total"]
-    optimizer_updates = result["optimizer_updates"]
-    stop_reason = result["stop_reason"]
-    metadata.update(
-        attempted_updates=update,
-        completed_updates=optimizer_updates,
-        optimizer_updates=optimizer_updates,
-        skipped_total=skipped,
-        stop_reason=stop_reason,
-        converged_by_patience=stop_reason == "patience",
-        training_seconds=result["training_seconds"],
-        best_development_loss=best,
-    )
-    write_json(out / "run.json", metadata)
-    if not (out / "best.pt").is_file() or not log or not math.isfinite(best):
-        raise RuntimeError("No evaluated world-model checkpoint was completed")
-    complete = {
-        "robot_config": profile_identity,
-        "schema_version": 1,
-        "settings": effective,
-        "kind": "g1_wm_training",
-        "status": "complete",
-        "stage": "training",
-        "requested_updates": result["requested_updates"],
-        "attempted_updates": update,
-        "completed_updates": optimizer_updates,
-        "optimizer_updates": optimizer_updates,
-        "fixed_steps": result["fixed_steps"],
-        "early_stopping": result["early_stopping"],
-        "stop_reason": stop_reason,
-        "timing": train.timing.to_dict(),
-        "best_sha256": sha256_file(out / "best.pt"),
-        "run_sha256": sha256_file(out / "run.json"),
-        "log_sha256": sha256_file(out / "log.json"),
-        "corpus_sha256": corpus_sha,
-        "skipped_total": skipped,
-        "best_loss": best,
-    }
-    write_json(out / "complete.json", complete)
-    lock.unlink()
-    return complete
+        log, best = result["log"], result["best_development_loss"]
+        update, skipped = result["attempted_updates"], result["skipped_total"]
+        optimizer_updates = result["optimizer_updates"]
+        stop_reason = result["stop_reason"]
+        metadata.update(
+            attempted_updates=update,
+            completed_updates=optimizer_updates,
+            optimizer_updates=optimizer_updates,
+            skipped_total=skipped,
+            stop_reason=stop_reason,
+            converged_by_patience=stop_reason == "patience",
+            training_seconds=result["training_seconds"],
+            best_development_loss=best,
+        )
+        write_json(out / "run.json", metadata)
+        if not (out / "best.pt").is_file() or not log or not math.isfinite(best):
+            raise RuntimeError("No evaluated world-model checkpoint was completed")
+        complete = {
+            "system_config": profile_id,
+            "schema_version": 1,
+            "settings": effective,
+            "kind": "g1_wm_training",
+            "status": "complete",
+            "stage": "training",
+            "requested_updates": result["requested_updates"],
+            "attempted_updates": update,
+            "completed_updates": optimizer_updates,
+            "optimizer_updates": optimizer_updates,
+            "fixed_steps": result["fixed_steps"],
+            "early_stopping": result["early_stopping"],
+            "stop_reason": stop_reason,
+            "timing": train.timing.to_dict(),
+            "best_sha256": sha256_file(out / "best.pt"),
+            "run_sha256": sha256_file(out / "run.json"),
+            "log_sha256": sha256_file(out / "log.json"),
+            "corpus_sha256": corpus_sha,
+            "skipped_total": skipped,
+            "best_loss": best,
+        }
+        write_json(out / "complete.json", complete)
+        return complete
+    finally:
+        lock.unlink(missing_ok=True)

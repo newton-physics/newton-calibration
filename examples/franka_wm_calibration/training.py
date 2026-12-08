@@ -28,8 +28,7 @@ from newton_calibration.world_model import (
 
 from .data import Trajectories, atomic_json, runtime_signature, sha256_file, source_identity
 from .params import DIM
-from .state import state_difference, unflatten_state
-from .wm import ParamWorldModel, assert_model_timing, rmse_parts
+from .wm import FRANKA_STATE_SPACE, ParamWorldModel, assert_model_timing, rmse_parts
 
 
 def fit_norms(model, data, device, *, samples=4_000_000, chunk=100_000, seed=1):
@@ -40,9 +39,8 @@ def fit_norms(model, data, device, *, samples=4_000_000, chunk=100_000, seed=1):
         model,
         data,
         theta_for_configs=lambda configs: theta[torch.as_tensor(data.theta_indices(configs), device=device)],
-        unflatten_state=unflatten_state,
-        # The shared helper supplies (initial, next); this state algebra uses target minus prediction.
-        state_difference=lambda initial, following: state_difference(following, initial),
+        unflatten_state=FRANKA_STATE_SPACE.unflatten,
+        state_difference=FRANKA_STATE_SPACE.state_difference,
         device=device,
         samples=samples,
         chunk=chunk,
@@ -126,8 +124,8 @@ def train(*, data, out, profile, device="cpu", seed=0, smoke=False, overrides=No
     from examples.wm_calibration.config import profile_identity
 
     settings = _settings(profile, smoke=smoke, overrides=overrides, seed=seed)
-    training = Trajectories(data, ("train",), load_theta=True, verify_files=True)
-    development = Trajectories(data, ("wm_dev", "dev"), load_theta=True, verify_files=True)
+    training = Trajectories(data, ("train",), load_theta=True, verify_files=True, preload=True)
+    development = Trajectories(data, ("wm_dev", "dev"), load_theta=True, verify_files=True, preload=True)
     if training.timing != development.timing or training.corpus_sha256 != development.corpus_sha256:
         raise ValueError("WM train/development must use one immutable corpus and sampling rate")
     if not smoke and training.manifest.get("formal") is not True:
@@ -160,6 +158,7 @@ def train(*, data, out, profile, device="cpu", seed=0, smoke=False, overrides=No
         sets = evaluation_sets(development, settings["window"], seed=settings["eval_seed"], smoke=smoke)
         metadata = {
             "version": 1,
+            "system": "franka",
             "morphology": "franka",
             "phase": "training",
             "formal": not smoke,
@@ -176,7 +175,7 @@ def train(*, data, out, profile, device="cpu", seed=0, smoke=False, overrides=No
             "data_sha256": training.data_sha256,
             "source_identity": source_identity(),
             "runtime": runtime_signature(),
-            "robot_profile": profile_identity(profile),
+            "profile_identity": profile_identity(profile),
             "initial_checkpoint": None,
             "optimizer": {
                 "name": "Adam",
@@ -199,6 +198,7 @@ def train(*, data, out, profile, device="cpu", seed=0, smoke=False, overrides=No
             torch.save(
                 {
                     "version": 1,
+                    "system": "franka",
                     "morphology": "franka",
                     "model": model.state_dict(),
                     "model_config": model.model_config(),
@@ -208,7 +208,7 @@ def train(*, data, out, profile, device="cpu", seed=0, smoke=False, overrides=No
                     "data_corpus_sha256": training.corpus_sha256,
                     "data_sha256": training.data_sha256,
                     "source_identity": metadata["source_identity"],
-                    "robot_profile": metadata["robot_profile"],
+                    "profile_identity": metadata["profile_identity"],
                 },
                 temporary,
             )
@@ -234,7 +234,7 @@ def train(*, data, out, profile, device="cpu", seed=0, smoke=False, overrides=No
             record_history=record_history,
             settings=settings,
             device=device,
-            sample_lock=True,
+            sample_lock=False,
             progress=lambda update, skipped: print(
                 json.dumps({"event": "progress", "update": update, "skipped_total": skipped}), flush=True
             ),
@@ -271,7 +271,7 @@ def train(*, data, out, profile, device="cpu", seed=0, smoke=False, overrides=No
             "data_corpus_sha256": training.corpus_sha256,
             "data_sha256": training.data_sha256,
             "source_identity": metadata["source_identity"],
-            "robot_profile": metadata["robot_profile"],
+            "profile_identity": metadata["profile_identity"],
             "elapsed_seconds": time.perf_counter() - started,
         }
         metadata.update(receipt)

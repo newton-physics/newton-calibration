@@ -5,13 +5,11 @@
 
 import json
 import os
-import shlex
-import subprocess
-import sys
 import time
 from pathlib import Path
 
-from examples.wm_calibration.config import profile_identity, runtime_options
+from examples.wm_calibration.config import runtime_options
+from examples.wm_calibration.subprocess_runner import execute_commands
 
 from .arguments import create_parser, validate_args
 from .artifacts import write_json
@@ -107,7 +105,7 @@ def stage_commands(args, stage: str) -> list[list[str]]:
                 "real",
                 *runtime,
             ]
-            for robot in args.robots
+            for robot in args.targets
         ]
     if stage == "collect-wm":
         return [
@@ -133,7 +131,7 @@ def stage_commands(args, stage: str) -> list[list[str]]:
         ]
     if stage == "evaluate":
         commands = []
-        for robot in args.robots:
+        for robot in args.targets:
             for mode, rotations in (("open", (0,)), ("closed", range(args.rotations))):
                 for rotation in rotations:
                     commands.append(
@@ -182,47 +180,15 @@ def runtime_environment() -> dict[str, str]:
 def execute_stage(args, stage: str) -> None:
     """Execute a stage and retain its exact commands, durations, and exit status."""
     paths = layout(args)
-    for index, command in enumerate(stage_commands(args, stage)):
-        print(shlex.join(command), flush=True)
-        if args.dry_run:
-            continue
-        logs = paths["workspace"] / "logs"
-        logs.mkdir(parents=True, exist_ok=True)
-        stem = f"{stage}-{time.time_ns()}-{index}"
-        started = time.time()
-        with (logs / f"{stem}.log").open("w") as stream:
-            process = subprocess.Popen(
-                command,
-                cwd=args.runtime_root.expanduser().resolve() if args.runtime_root else REPOSITORY,
-                env=runtime_environment(),
-                stdout=stream,
-                stderr=subprocess.STDOUT,
-            )
-            try:
-                returncode = process.wait()
-            except KeyboardInterrupt:
-                process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-                raise
-        write_json(
-            logs / f"{stem}.json",
-            {
-                "argv": command,
-                "started_unix": started,
-                "duration_seconds": time.time() - started,
-                "returncode": returncode,
-                "log": str(logs / f"{stem}.log"),
-                **_profile_receipt(args),
-            },
-        )
-        if returncode:
-            print((logs / f"{stem}.log").read_text()[-12000:], file=sys.stderr)
-            raise subprocess.CalledProcessError(returncode, command)
-        print(f"Completed {stage}; log: {logs / (stem + '.log')}", flush=True)
+    execute_commands(
+        stage,
+        stage_commands(args, stage),
+        workspace=paths["workspace"],
+        cwd=args.runtime_root.expanduser().resolve() if args.runtime_root else REPOSITORY,
+        env=runtime_environment(),
+        dry_run=args.dry_run,
+        profile=getattr(args, "profile", None),
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -231,7 +197,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     validate_args(args, parser)
     if args.config is not None:
-        from examples.wm_calibration.run import main as run_profile  # noqa: PLC0415 -- Avoid the launcher import cycle.
+        from examples.wm_calibration.run import main as run_profile  # noqa: PLC0415 -- Avoid launcher import cycle.
 
         return run_profile(argv)
     if args.stage == "run":
@@ -250,13 +216,6 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(json.dumps({"dry_run": True, "stages": stages}))
     return 0
-
-
-def _profile_receipt(args) -> dict:
-    profile = getattr(args, "robot_profile", None)
-    if profile is None:
-        return {}
-    return {"robot_profile": profile_identity(profile)}
 
 
 if __name__ == "__main__":

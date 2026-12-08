@@ -3,22 +3,26 @@
 
 """Experimental training and parameter identification with differentiable world models.
 
-Robot examples supply their state algebra, observations, dataset and simulator.
-Every callable exported by this module is experimental and may change without
-a deprecation period. Importing it does not import Torch, any robot example,
-or a simulation backend.
+This domain module is independent of robot morphology, state geometry, and
+simulator backends. Systems with vector states can use
+:class:`EuclideanStateSpace` directly; systems with Lie-group or partial
+observation geometry subclass :class:`StateSpace`. Every symbol exported by
+this module is experimental and may change without a deprecation period.
+Importing it does not load Torch, ParallelNeRD, any example, or a simulator.
 """
 
 from ._src.world_model import fit_world_model_parameters
 from ._src.world_model_collection import collect_world_model_data
-from ._src.world_model_config import attach_profile as attach_robot_profile
-from ._src.world_model_config import effective_profile as effective_robot_profile
-from ._src.world_model_config import load_adapter as load_robot_adapter
-from ._src.world_model_config import load_profile as load_robot_profile
-from ._src.world_model_config import profile_defaults as robot_profile_defaults
-from ._src.world_model_config import profile_identity as robot_profile_identity
-from ._src.world_model_config import runtime_options as robot_runtime_options
-from ._src.world_model_config import validate_profile as validate_robot_profile
+from ._src.world_model_config import (
+    attach_profile,
+    effective_profile,
+    load_adapter,
+    load_profile,
+    profile_defaults,
+    profile_identity,
+    runtime_options,
+    validate_profile,
+)
 from ._src.world_model_learning import (
     evaluate_world_model,
     fit_world_model_normalizers,
@@ -26,21 +30,31 @@ from ._src.world_model_learning import (
     world_model_evaluation_sets,
     world_model_learning_rate,
 )
+from ._src.world_model_network import (
+    EuclideanStateSpace,
+    StateSpace,
+    create_world_model,
+    dense_world_model_loss,
+)
 
 __all__ = [
-    "attach_robot_profile",
+    "EuclideanStateSpace",
+    "StateSpace",
+    "attach_profile",
     "collect_world_model_data",
-    "effective_robot_profile",
+    "create_world_model",
+    "dense_world_model_loss",
+    "effective_profile",
     "evaluate_world_model",
     "fit_world_model_normalizers",
     "fit_world_model_parameters",
-    "load_robot_adapter",
-    "load_robot_profile",
-    "robot_profile_defaults",
-    "robot_profile_identity",
-    "robot_runtime_options",
+    "load_adapter",
+    "load_profile",
+    "profile_defaults",
+    "profile_identity",
     "run_world_model_training",
-    "validate_robot_profile",
+    "runtime_options",
+    "validate_profile",
     "world_model_evaluation_sets",
     "world_model_learning_rate",
 ]

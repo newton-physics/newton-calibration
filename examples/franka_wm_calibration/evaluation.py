@@ -69,11 +69,11 @@ def _load_fits(paths, robots, profile):
         receipt_path, theta_path = directory / "complete.json", directory / "theta_last.npy"
         receipt = json.loads(receipt_path.read_text())
         observed = Trajectories(paths["target"], robot_ids=[robot], load_theta=False, verify_files=True)
-        inputs, config = receipt.get("input_sha256", {}), receipt.get("robot_config", {})
+        inputs, config = receipt.get("input_sha256", {}), receipt.get("system_config", {})
         expected_steps = profile["identification"]["steps"]
         conditions = {
             "completed": receipt.get("status") == "complete" and receipt.get("method") == "wm",
-            "robot": receipt.get("robot") == "franka" and config.get("robot") == "franka",
+            "system": receipt.get("system") == "franka" and config.get("system") == "franka",
             "updates": receipt.get("optimizer_updates") == expected_steps
             and receipt.get("last_iteration") == expected_steps
             and receipt.get("skipped_non_finite") == 0,
@@ -85,7 +85,7 @@ def _load_fits(paths, robots, profile):
             "data": receipt.get("data_sha256") == _identity(observed)
             and inputs.get("data_manifest") == observed.corpus_sha256,
             "timing": receipt.get("timing") == profile["timing"],
-            "dimensions": receipt.get("dimensions") == {"joint_count": 7, "state_dim": 14, "parameter_dim": DIM},
+            "dimensions": receipt.get("dimensions") == {"state_dim": 14, "action_dim": 7, "parameter_dim": DIM},
             "theta_hash": receipt.get("artifact_sha256", {}).get("theta_last.npy") == sha256_file(theta_path),
             "profile": all(
                 config.get(key) == profile[key] for key in ("config_sha256", "profile_sha256") if key in profile
@@ -428,13 +428,13 @@ def run_evaluation(paths, *, robot_ids, profile, device="cpu"):
     robots = [str(int(robot)) for robot in robot_ids]
     if not robots or len(set(robots)) != len(robots):
         raise ValueError("Select a nonempty unique Franka robot set")
-    if profile["robot"]["name"] != "franka" or profile["timing"] != {
+    if profile["system"]["name"] != "franka" or profile["timing"] != {
         "physics_dt": PHYSICS_DT,
         "control_dt": CONTROL_DT,
     }:
         raise ValueError("Franka evaluation requires its native morphology and timing")
-    if not set(map(int, robots)) <= set(profile["dataset"]["robots"]):
-        raise ValueError("Selected robots differ from the Franka profile")
+    if not set(map(int, robots)) <= set(profile["dataset"]["targets"]):
+        raise ValueError("Selected targets differ from the Franka profile")
     smoke = profile.get("adapter_options", {}).get("smoke", False)
     if not smoke and (
         set(map(int, robots)) != set(range(5))

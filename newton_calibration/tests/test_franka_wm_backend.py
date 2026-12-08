@@ -99,26 +99,20 @@ class TestFrankaParameterNumerics(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("torch"), "requires optional Torch")
     def test_state_increments_and_position_residuals(self):
-        """Invert state increments and retain ordinary bounded-joint differences."""
+        """Invert state increments through the shared EuclideanStateSpace."""
         import torch
 
-        from examples.franka_wm_calibration.state import (
-            apply_difference,
-            flatten_state,
-            invariant_features,
-            state_difference,
-            unflatten_state,
-        )
+        from examples.franka_wm_calibration.wm import FRANKA_STATE_SPACE
 
         before = torch.arange(28, dtype=torch.float64).reshape(2, 14) / 10
         difference = torch.linspace(-0.2, 0.2, 28, dtype=torch.float64).reshape(2, 14)
-        state = unflatten_state(before)
-        after = apply_difference(state, difference)
-        torch.testing.assert_close(state_difference(after, state), difference)
-        torch.testing.assert_close(flatten_state(after), before + difference)
-        torch.testing.assert_close(invariant_features(state), before)
-        with self.assertRaisesRegex(ValueError, "flat14"):
-            unflatten_state(torch.zeros(13))
+        state = FRANKA_STATE_SPACE.unflatten(before)
+        after = FRANKA_STATE_SPACE.apply_difference(state, difference)
+        torch.testing.assert_close(FRANKA_STATE_SPACE.state_difference(state, after), difference)
+        torch.testing.assert_close(after, before + difference)
+        torch.testing.assert_close(FRANKA_STATE_SPACE.invariant_features(state), before)
+        with self.assertRaisesRegex(ValueError, "14"):
+            FRANKA_STATE_SPACE.unflatten(torch.zeros(13))
 
 
 @unittest.skipUnless(os.environ.get("FRANKA_WM_BACKEND_TESTS") == "1", "opt-in real Newton/MuJoCo backend check")

@@ -3,10 +3,12 @@
 
 # Optional Torch and model dependencies are loaded only at execution boundaries.
 
-"""Fit the frozen world model through the common calibration lifecycle.
+"""Fit parameters through a frozen differentiable world model via ``Tuning``.
 
-The fixed identification protocol produces a last-update candidate. It does not
-assess physical identifiability or confer the framework's acceptance status.
+This module is independent of robot morphology, state representation, and
+simulator backend. The caller supplies a frozen world model, observed dataset,
+initial parameter vector, and sampling/loss callbacks (or defaults to
+:func:`dense_world_model_loss` and identity start mapping).
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from .rollout import Rollout
 from .template import Template
 from .tuning import Tuning
 from .validator import Validator
+from .world_model_network import dense_world_model_loss
 
 _DEFAULTS = {
     "steps": 800,
@@ -45,8 +48,7 @@ _DEFAULTS = {
     "eval_every": 25,
 }
 
-# Instances live only for identify(), so immutable model/data need not be
-# serialized into the framework's construction identity.
+# Instances live only for the duration of fit_world_model_parameters().
 _CONTEXTS: dict[str, _Context] = {}
 
 
@@ -95,6 +97,10 @@ def _settings(overrides: Mapping[str, Any] | None) -> dict[str, Any]:
     return result
 
 
+def _identity_map_starts(_fit: Any, _trajectories: Any, starts: Any, _window: int) -> np.ndarray:
+    return np.asarray(starts, dtype=np.int64)
+
+
 class _Context:
     def __init__(
         self,
@@ -103,11 +109,11 @@ class _Context:
         fit: Any,
         windows: np.ndarray,
         device: str,
-        settings: dict,
+        settings: dict[str, Any],
         *,
-        loss=None,
-        sampler=None,
-        start_mapper=None,
+        loss,
+        sampler,
+        start_mapper,
     ) -> None:
         self.model, self.data, self.fit = model, data, fit
         self.windows, self.device, self.settings = windows, str(device), settings
@@ -125,13 +131,13 @@ class _Context:
             or np.any(trajectories < 0)
             or np.any(starts < 0)
         ):
-            raise ValueError("The sampling adapter must return nonnegative integer trajectory/start vectors")
+            raise ValueError("The sampling callback must return nonnegative integer trajectory/start vectors")
         return trajectories, starts
 
     def map_starts(self, trajectories, starts, window):
         mapped = np.asarray(self.start_mapper(self.fit, trajectories, starts, window))
         if mapped.shape != starts.shape or not np.issubdtype(mapped.dtype, np.integer) or np.any(mapped < 0):
-            raise ValueError("The sampling adapter must map starts to nonnegative integer source coordinates")
+            raise ValueError("The start-mapping callback must return nonnegative integer source coordinates")
         return mapped
 
     def evaluate(self, theta: Any) -> float:
@@ -163,7 +169,7 @@ class _WMEnvironment(Environment):
         if deadline is not None and time.monotonic() >= deadline:
             raise TimeoutError("development evaluation deadline exceeded")
         value = self.context.evaluate(self.theta)
-        # Squared scoring of this scalar is exactly the historical dense loss.
+        # Squared scoring of this scalar equals the dense development loss.
         return Trace(np.asarray(times).copy(), np.asarray([[np.sqrt(value)]], dtype=np.float64))
 
 
@@ -173,15 +179,18 @@ class _WMAsset(Asset):
 
 
 class _WMEvaluator(Evaluator):
-    def __init__(self, *, sensor_channels: int, denominator: int, window: int):
+    def __init__(self, *, observation_channels: int, denominator: int, window: int):
         super().__init__()
-        self.sensor_channels, self.denominator, self.window = sensor_channels, denominator, window
+        self.observation_channels, self.denominator, self.window = observation_channels, denominator, window
 
     @property
     def metric_spec(self) -> dict[str, Any]:
         return {
             **super().metric_spec,
-            "objective": f"sensor{self.sensor_channels}_normalized_SSE_over_{self.denominator}_sum_{self.window}_steps_mean_windows",
+            "objective": (
+                f"obs{self.observation_channels}_normalized_SSE_over_{self.denominator}"
+                f"_sum_{self.window}_steps_mean_windows"
+            ),
             "trace": "sqrt_of_dense_scalar_loss_against_zero",
             "metrics": ["sqrt_dense_loss", "maximum_aggregate_feature"],
             "repeatability_scope": "fixed_development_scalar_only",
@@ -229,7 +238,7 @@ class _WMPlay(Play):
         path = Path(output_path)
         path.write_text(
             '#usda 1.0\n\ndef Scope "DenseObjective" {\n'
-            '    custom string scope = "Scalar dense loss; no robot position traces"\n'
+            '    custom string scope = "Scalar dense loss; no spatial traces"\n'
             "    custom bool accepted = false\n}\n",
             encoding="utf-8",
         )
@@ -237,7 +246,7 @@ class _WMPlay(Play):
 
 
 class _WMAdam(Optimizer):
-    """One lifecycle proposal contains the complete prescribed Adam experiment."""
+    """Execute the fixed-budget float32 Adam identification loop as one lifecycle proposal."""
 
     def __init__(self, context: str, output: str, settings: Mapping[str, Any]) -> None:
         super().__init__(batch_size=1, seed=settings["seed"])
@@ -384,27 +393,27 @@ def fit_world_model_parameters(
     *,
     settings: Mapping[str, Any] | None = None,
     device: str = "cuda",
-    robot_profile: Mapping[str, Any] | None = None,
+    profile: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Fit normalized parameters through a frozen differentiable world model.
 
-    Experimental: this function and its adapter mapping may change without a
-    deprecation period. The adapter owns the model, data, objective and sampling
-    coordinates. The optimizer uses float32 Adam, projects parameters into
-    [-1, 1], and exports the last update as an unaccepted candidate.
+    Experimental: this function and its case mapping may change without a
+    deprecation period. The optimizer is independent of robot morphology or
+    simulator backend: it uses float32 Adam, projects parameters into [-1, 1],
+    and exports the last update as an unaccepted candidate through ``Tuning``.
 
     Args:
-        case: Prepared mapping with model (a Torch module), data, fit, windows
-            (integer development coordinates, shape [N, 2]), initial (normalized
-            parameter vector), paths (named input files including model),
-            data_identity (JSON-serializable recording fingerprints), and optional
-            source_paths. Required callbacks are ``dense_loss``, ``sample``, and
-            ``map_starts``; their signatures are in the adapter guide. The loss
-            returns a finite scalar and performs backward when ``grad=True``.
+        case: Mapping with ``model`` (frozen Torch module), ``data``, ``fit``,
+            integer development ``windows`` (shape ``[N, 2]``), normalized
+            ``initial`` parameters, ``paths`` (including ``model``),
+            ``data_identity``, and ``sample(fit, batch, window, rng)``.
+            Optional callbacks ``dense_loss`` and ``map_starts`` default to
+            :func:`dense_world_model_loss` and identity start mapping.
         out: New output directory; existing directories are never overwritten.
         settings: Optional fixed Adam settings and update budget.
         device: Torch execution device.
-        robot_profile: JSON-serializable dimensions, timing, and loss contract.
+        profile: System-agnostic profile describing ``system``, ``timing``,
+            and optional ``identification`` / ``dataset`` settings.
 
     Returns:
         Completion receipt for the last-update candidate. Sensitivity and
@@ -413,39 +422,45 @@ def fit_world_model_parameters(
     """
     import torch
 
-    profile = json.loads(json.dumps(robot_profile or case.get("robot_profile", {}), allow_nan=False))
-    config = _settings({**profile.get("identification", {}), **dict(settings or {})})
-    if not profile.get("robot") or not profile.get("timing"):
-        raise ValueError("A robot profile must describe the prepared model, dimensions, and timing")
-    robot, timing = profile["robot"], profile["timing"]
-    for hook in ("dense_loss", "sample", "map_starts"):
-        if not callable(case.get(hook)):
-            raise ValueError(f"Prepared case must supply a callable {hook} adapter")
-    dimensions = {name: robot[name] for name in ("joint_count", "state_dim", "parameter_dim")}
-    if any(type(value) is not int for value in dimensions.values()):
-        raise ValueError("Robot dimensions must be integers")
-    sensor = robot["sensor_channels"]
-    sensor_count = int(sensor[0] if isinstance(sensor, (list, tuple)) else sensor)
-    denominator = int(robot["loss_denominator"])
-    if any(value <= 0 for value in dimensions.values()) or not 0 < sensor_count <= denominator:
-        raise ValueError("Robot dimensions and the supervised loss contract must be positive and consistent")
+    effective_profile = json.loads(json.dumps(profile or case.get("profile", {}), allow_nan=False))
+    config = _settings({**effective_profile.get("identification", {}), **dict(settings or {})})
+    if not effective_profile.get("system") or not effective_profile.get("timing"):
+        raise ValueError("A profile must declare system dimensions and timing")
+    system, timing = effective_profile["system"], effective_profile["timing"]
+    if not callable(case.get("sample")):
+        raise ValueError("Prepared case must supply a callable sample callback")
+    loss_fn = case.get("dense_loss") or dense_world_model_loss
+    start_mapper = case.get("map_starts") or _identity_map_starts
+    if not callable(loss_fn) or not callable(start_mapper):
+        raise ValueError("dense_loss and map_starts callbacks must be callable")
+
+    dimensions = {name: system[name] for name in ("state_dim", "action_dim", "parameter_dim")}
+    if any(type(value) is not int or value <= 0 for value in dimensions.values()):
+        raise ValueError("System state_dim, action_dim, and parameter_dim must be positive integers")
+    obs_channels = int(system.get("observation_channels", dimensions["state_dim"]))
+    denominator = int(system.get("loss_denominator", obs_channels))
+    if not 0 < obs_channels <= denominator:
+        raise ValueError("observation_channels and loss_denominator must be positive and consistent")
+
     initial = np.asarray(case["initial"], dtype="<f4")
     if initial.shape != (dimensions["parameter_dim"],) or not np.isfinite(initial).all() or (np.abs(initial) > 1).any():
-        raise ValueError("Identification requires a finite, bounded robot-specific Ideal initializer")
+        raise ValueError("Identification requires a finite, bounded [-1, 1] initializer matching parameter_dim")
     windows = np.asarray(case["windows"])
-    expected_windows = profile.get("dataset", {}).get("development_windows", len(windows))
+    expected_windows = effective_profile.get("dataset", {}).get("development_windows", len(windows))
     if windows.shape != (expected_windows, 2) or not np.issubdtype(windows.dtype, np.integer):
-        raise ValueError("Prepared development windows differ from the selected robot profile")
+        raise ValueError("Prepared development windows differ from the profile")
+
     frozen_model, dataset, fitting = case["model"], case["data"], case["fit"]
     if hasattr(frozen_model, "theta_dim") and frozen_model.theta_dim != dimensions["parameter_dim"]:
-        raise ValueError("World-model parameter dimension differs from the selected robot")
+        raise ValueError("World-model parameter dimension differs from the system profile")
     if hasattr(frozen_model, "out_norm") and frozen_model.out_norm.var.numel() != denominator:
-        raise ValueError("World-model output dimension differs from the selected robot")
+        raise ValueError("World-model output dimension differs from the system profile")
     model_timing = getattr(frozen_model, "timing", frozen_model)
     for key in ("physics_dt", "control_dt"):
         actual = getattr(model_timing, key, None)
         if actual is not None and not np.isclose(float(actual), timing[key], rtol=0, atol=1e-12):
-            raise ValueError("World-model timing differs from the selected robot profile")
+            raise ValueError("World-model timing differs from the system profile")
+
     paths = {name: Path(path).resolve() for name, path in case["paths"].items()}
     if not paths.get("model", Path()).is_file():
         raise ValueError("Prepared case must identify its world-model checkpoint")
@@ -453,18 +468,19 @@ def fit_world_model_parameters(
     if not data_identity:
         raise ValueError("Prepared case must bind the observed dataset identity")
     profile_identity = {
-        name: profile[name]
+        name: effective_profile[name]
         for name in ("schema_version", "config_path", "config_sha256", "profile_sha256")
-        if name in profile
+        if name in effective_profile
     }
-    profile_identity["robot"] = robot["name"]
+    profile_identity["system"] = system["name"]
+
     output = Path(out).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.mkdir(exist_ok=False)
     inputs = {name: _sha256(path) for name, path in paths.items() if path.is_file()}
     source_paths = [Path(__file__), *(Path(path) for path in case.get("source_paths", []))]
-    if profile.get("config_path"):
-        source_paths.append(Path(profile["config_path"]))
+    if effective_profile.get("config_path"):
+        source_paths.append(Path(effective_profile["config_path"]))
     source_sha256 = {}
     for path in source_paths:
         name = f"{path.parent.name}/{path.name}"
@@ -472,12 +488,13 @@ def fit_world_model_parameters(
         if name in source_sha256 and source_sha256[name] != digest:
             raise ValueError("Ambiguous adapter source names in the prepared case")
         source_sha256[name] = digest
+
     effective = {
         **{name: str(path) for name, path in paths.items()},
         "out": str(output),
         "device": str(device),
-        "robot_profile": profile,
-        "robot_config": profile_identity,
+        "profile": effective_profile,
+        "system_config": profile_identity,
         **config,
     }
     _write_json(output / "effective_args.json", effective)
@@ -494,9 +511,9 @@ def fit_world_model_parameters(
         windows,
         str(device),
         config,
-        loss=case.get("dense_loss"),
-        sampler=case.get("sample"),
-        start_mapper=case.get("map_starts"),
+        loss=loss_fn,
+        sampler=case["sample"],
+        start_mapper=start_mapper,
     )
     parameters = Parameters(
         [Parameter(f"theta_{index:03d}", (-1.0, 1.0), float(value)) for index, value in enumerate(initial)]
@@ -506,7 +523,7 @@ def fit_world_model_parameters(
         config={
             "context": key,
             "input_sha256": inputs,
-            "robot_config": profile_identity,
+            "system_config": profile_identity,
             "dimensions": dimensions,
             "timing": timing,
         },
@@ -518,12 +535,12 @@ def fit_world_model_parameters(
             sources={
                 "data_sha256": data_identity,
                 "source_sha256": source_sha256,
-                "robot_config": profile_identity,
+                "system_config": profile_identity,
                 **inputs,
             },
         ),
         asset=asset,
-        evaluator=_WMEvaluator(sensor_channels=sensor_count, denominator=denominator, window=config["window"]),
+        evaluator=_WMEvaluator(observation_channels=obs_channels, denominator=denominator, window=config["window"]),
         parameters=parameters,
         rollout=Rollout(parameter_rtol=0, parameter_atol=6e-8),
         optimizer=optimizer,
@@ -583,13 +600,16 @@ def fit_world_model_parameters(
             "candidate_asset_reloaded.json",
             "effective_args.json",
         ]
+        uses_privileged = bool(case.get("uses_privileged_window_initial_state", False))
+        sensor_only = bool(case.get("sensor_observations_only", False))
+        ref_steps = case.get("reference_steps")
         receipt = {
             "kind": "world_model_parameter_identification",
-            "robot": robot["name"],
-            "robot_config": profile_identity,
+            "system": system["name"],
+            "system_config": profile_identity,
             "dimensions": dimensions,
             "timing": timing,
-            "sensor_channels": sensor_count,
+            "observation_channels": obs_channels,
             "loss_mean_denominator": denominator,
             "status": "complete",
             "method": "wm",
@@ -613,11 +633,11 @@ def fit_world_model_parameters(
             "sensitivity": "not_assessed",
             "identifiability": "not_assessed",
             "qualification_mode": "repeatability",
-            "supervised_reference_steps": case.get("reference_steps"),
-            "all_32_steps_supervised": config["window"] == 32 and case.get("reference_steps") == list(range(1, 33)),
-            "uses_privileged_window_initial_state": bool(case.get("uses_privileged_window_initial_state", False)),
-            "loss_uses_sensor_observables_only": bool(case.get("sensor_observations_only", False)),
-            "is_end_to_end_sensor_only": False,
+            "supervised_reference_steps": ref_steps,
+            "all_window_steps_supervised": ref_steps == list(range(1, config["window"] + 1)),
+            "uses_privileged_window_initial_state": uses_privileged,
+            "loss_uses_sensor_observables_only": sensor_only,
+            "is_end_to_end_sensor_only": sensor_only and not uses_privileged,
             "early_stopping": False,
             "gradient_clipping": False,
             "prior": "none",

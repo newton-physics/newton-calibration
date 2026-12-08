@@ -45,9 +45,11 @@ class TestFrankaWorkflow(unittest.TestCase):
         g1 = load_profile(_CONFIG.with_name("g1.json"))
         self.assertEqual(profile["world_model"], g1["world_model"])
         self.assertEqual(profile["identification"], g1["identification"])
-        self.assertEqual(profile["robot"]["state_dim"], 14)
-        self.assertEqual(profile["robot"]["parameter_dim"], 77)
-        self.assertEqual(profile["robot"]["sensor_channels"], [14, 14])
+        self.assertEqual(profile["system"]["state_dim"], 14)
+        self.assertEqual(profile["system"]["action_dim"], 7)
+        self.assertEqual(profile["system"]["parameter_dim"], 77)
+        self.assertEqual(profile["system"]["observation_channels"], 14)
+        self.assertEqual(profile["system"]["loss_denominator"], 14)
 
     def test_dry_run_keeps_runtime_optional_and_writes_nothing(self):
         """Plan every stage without importing Torch, Warp or Newton."""

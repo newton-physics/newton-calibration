@@ -197,76 +197,81 @@ class TestWorldModelCollection(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "optional Torch adapters")
 class TestWorldModelCollectionAdapters(unittest.TestCase):
-    def test_go2_adapter_uses_shared_generation_and_preserves_terminal_fine_state(self):
-        """Write complete 2 ms prefixes and held actions through the Go2 adapter."""
-        import torch
+    def test_franka_adapter_uses_shared_generation_and_preserves_terminal_fine_state(self):
+        """Write complete 2 ms prefixes and held actions through the Franka adapter."""
+        from examples.franka_wm_calibration import collection, protocol
+        from examples.franka_wm_calibration.params import JOINTS, NB, NJ, Ideal
 
-        from examples.go2_wm_calibration import collection
+        ideal = Ideal(
+            mass=np.ones(NB),
+            com=np.zeros((NB, 3)),
+            diag=np.full((NB, 3), 0.1),
+            quat=np.tile([1.0, 0.0, 0.0, 0.0], (NB, 1)),
+            armature=np.full(NJ, 0.1),
+            effort=np.full(NJ, 100.0),
+            kd=np.full(NJ, 4.0),
+            joints=list(JOINTS),
+        )
 
         class Sim:
-            physics_dt, control_dt, num_envs, torch_device = 0.002, 0.02, 2, "cpu"
-
-            def __init__(self):
-                self.state = torch.zeros((2, 37))
-                self.state[:, 6] = 1
+            def __init__(self, num_envs, **kwargs):
+                self.ideal = ideal
+                self.num_envs = num_envs
+                self.state = np.zeros((num_envs, 14), dtype=np.float32)
                 self.controls = 0
 
             def set_theta(self, theta):
                 pass
 
-            def reset(self, **kwargs):
-                pass
+            def reset(self):
+                self.state[:] = 0
+                self.controls = 0
 
             def get_state(self):
-                return self.state
+                return self.state.copy()
 
             def step(self, action, *, return_fine=False):
-                fine = self.state[:, None].repeat(1, 10, 1)
-                fine[:, :, 0] = self.controls * 10 + torch.arange(1, 11)
+                fine = np.repeat(self.state[:, None], 10, axis=1)
+                fine[:, :, 0] = self.controls * 10 + np.arange(1, 11, dtype=np.float32)
                 self.controls += 1
-                self.state.copy_(fine[:, -1])
-                return self.state, fine
+                self.state[:] = fine[:, -1]
+                return self.state.copy(), fine
 
             def failed(self):
-                return torch.tensor([self.controls == 1, False])
+                return np.array([self.controls == 1, False][: self.num_envs], dtype=bool)
 
-        class Policy:
-            def act(self, state, commands, *, step, previous_action):
-                return torch.full((2, 12), step + 1, dtype=torch.float32)
-
-        plans = [
-            {
-                "metadata": {
-                    "episode_id": f"episode_{index}",
-                    "config_id": 0,
-                    "split": "train",
-                    "command_id": f"command_{index}",
-                    "seed": index,
-                    "physics_steps": 20,
-                    "burnin_controls": 0,
-                },
-                "commands": np.array([[index, 0, 0], [index + 1, 0, 0]], dtype=np.float32),
-            }
-            for index in range(2)
-        ]
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            with patch.object(collection, "collect_world_model_data", wraps=collect_world_model_data) as shared:
-                collection.collect_plan(Sim(), Policy(), plans, np.zeros((1, 1)), [0], root, kind="target", protocol={})
+            prepared = root / "prepared"
+            protocol.prepare(
+                ideal,
+                prepared,
+                smoke=True,
+                options={
+                    "wm_train_configs": 1,
+                    "wm_dev_configs": 1,
+                    "wm_episodes_per_config": 1,
+                    "target_configs": 1,
+                    "target_fit_episodes": 1,
+                    "target_heldout_episodes": 1,
+                    "duration_s": 0.04,
+                },
+            )
+            with (
+                patch("examples.franka_wm_calibration.sim.FrankaSim", Sim),
+                patch.object(collection, "collect_world_model_data", wraps=collect_world_model_data) as shared,
+            ):
+                collection.collect(
+                    protocol=prepared, ideal=ideal, kind="target", out=root / "target", num_envs=2, smoke=True
+                )
             shared.assert_called_once()
-            records = json.loads((root / "manifest.json").read_text())["episodes"]
+            records = json.loads((root / "target/manifest.json").read_text())["episodes"]
             self.assertEqual([row["steps"] for row in records], [10, 20])
             self.assertEqual([row["failed"] for row in records], [True, False])
-            for index, record in enumerate(records):
+            for record in records:
                 steps = record["steps"]
-                states = np.load(root / record["states"], allow_pickle=False)
-                actions = np.load(root / record["actions"], allow_pickle=False)
+                states = np.load(root / "target" / record["states"], allow_pickle=False)
                 np.testing.assert_array_equal(states[: steps + 1, 0], np.arange(steps + 1))
-                np.testing.assert_array_equal(actions[:steps, 0], np.repeat(np.arange(1, steps // 10 + 1), 10))
-                np.testing.assert_array_equal(
-                    np.load(root / record["commands"], allow_pickle=False)[: steps // 10],
-                    plans[index]["commands"][: steps // 10],
-                )
 
     def test_g1_adapter_preserves_reset_callback_and_policy_order(self):
         """Keep G1 reset ordering and every terminal physics state in shared collection."""

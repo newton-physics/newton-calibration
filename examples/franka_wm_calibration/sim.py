@@ -318,6 +318,7 @@ class FrankaSim:
                 | newton.ModelFlags.JOINT_DOF_INERTIAL_PROPERTIES
                 | newton.ModelFlags.JOINT_DOF_FORCE_PROPERTIES
             )
+        self._graphs.clear()
         self.set_state(retained, ids)
         return self.theta.clone()
 

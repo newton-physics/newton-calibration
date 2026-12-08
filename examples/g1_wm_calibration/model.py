@@ -2,13 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # ruff: noqa: PLC0415
 
-"""The fixed parameter-conditioned NeRD transition used by this example.
+"""G1 floating-base state space and world-model constructor over the shared engine.
 
 Importing this module needs neither Torch nor a simulator. Constructing a model
-requires the custom IsaacLab state math and PhysicsNeMo ParallelNeRD runtime.
-The transition consumes the complete 71-component simulator state, including
-privileged root pose and velocity. Sensor-only scoring does not change that
-input or the privileged first-frame rollout initialization.
+requires the bundled IsaacLab state math and PhysicsNeMo ParallelNeRD runtime.
 """
 
 from __future__ import annotations
@@ -17,9 +14,11 @@ import math
 from functools import lru_cache
 from pathlib import Path
 
+from newton_calibration.world_model import StateSpace, create_world_model
+
 from .parameters import DIM
 
-__all__ = ["ParamWorldModel", "load_world_model", "rmse_parts"]  # noqa: F822 -- lazy optional runtime
+__all__ = ["G1StateSpace", "ParamWorldModel", "load_world_model", "rmse_parts"]
 
 PARAMETER_COUNT = 3_713_436
 _ROOT_FLOOR = (0.003,) * 3 + (0.005,) * 3 + (0.02,) * 3 + (0.05,) * 3
@@ -35,113 +34,85 @@ def _runtime():
     return torch, networks, unflatten_state
 
 
-@lru_cache(maxsize=1)
-def _model_class():
-    torch, networks, unflatten_state = _runtime()
-    from physicsnemo_robotics.models.parallel_nerd import ParallelNeRD
+class G1StateSpace(StateSpace):
+    """Floating-base 29-DoF G1 SE(3) state algebra and 61-channel sensor loss."""
 
-    class ParamWorldModel(torch.nn.Module):
-        """Baseline one-frame ParallelNeRD, with fixed 2 ms transition timing."""
+    state_dim = 71
+    feature_dim = 71
+    increment_dim = 70
+    error_floor = _ERROR_FLOOR
+    observation_channels = 61
+    loss_denominator = 70
 
-        def __init__(
-            self,
-            theta_dim=DIM,
-            *,
-            amp_dtype="bfloat16",
-            floor_scale=0.1,
-            architecture="baseline",
-            physics_dt=0.002,
-            control_dt=0.02,
-        ):
-            super().__init__()
-            if theta_dim != DIM or architecture != "baseline":
-                raise ValueError("Only the baseline 326-parameter world model is supported")
-            if not math.isclose(float(floor_scale), 0.1, rel_tol=0, abs_tol=1e-8):
-                raise ValueError("The 2 ms world model requires error-floor scale 0.1")
-            if physics_dt != 0.002 or control_dt != 0.02:
-                raise ValueError("World-model physics/control timing must be 2 ms/20 ms")
-            if isinstance(amp_dtype, str):
-                if amp_dtype not in ("bfloat16", "float32"):
-                    raise ValueError("amp_dtype must be bfloat16, float32, or None")
-                amp_dtype = getattr(torch, amp_dtype)
-            self.architecture, self.theta_dim = architecture, theta_dim
-            self.floor_scale, self.amp_dtype = float(floor_scale), amp_dtype
-            self.physics_dt, self.control_dt = physics_dt, control_dt
-            self.input_dim = networks.INV_DIM + 29 + theta_dim
-            self.net = ParallelNeRD(self.input_dim, networks.WM_OUT, temporal_attention_spans=(1, 1, 1, 1))
-            if sum(p.numel() for p in self.net.parameters()) != PARAMETER_COUNT:
-                raise RuntimeError("ParallelNeRD runtime does not match the 3,713,436-parameter baseline")
-            torch.nn.init.zeros_(self.net.head_output.weight)
-            torch.nn.init.zeros_(self.net.head_output.bias)
-            self.in_norm = networks.RunningNorm(self.input_dim)
-            self.out_norm = networks.RunningNorm(networks.WM_OUT, eps=1e-4)
-            self.register_buffer("error_floor", torch.tensor(_ERROR_FLOOR) * floor_scale)
+    def unflatten(self, flat_state):
+        _, _, unflatten_state = _runtime()
+        return unflatten_state(flat_state)
 
-        def model_config(self):
-            """Return JSON-safe settings needed to reconstruct this transition."""
-            dtype = None if self.amp_dtype is None else str(self.amp_dtype).removeprefix("torch.")
-            return {
-                "architecture": self.architecture,
-                "theta_dim": self.theta_dim,
-                "amp_dtype": dtype,
-                "floor_scale": self.floor_scale,
-                "physics_dt": self.physics_dt,
-                "control_dt": self.control_dt,
-            }
+    def invariant_features(self, state):
+        _, networks, _ = _runtime()
+        return networks.invariant_features(state)
 
-        def trainable_parameters(self):
-            yield from self.net.parameters()
+    def state_difference(self, initial, following):
+        _, networks, _ = _runtime()
+        return networks.state_difference(initial, following)
 
-        def inputs(self, state, action, theta):
-            return torch.cat((networks.invariant_features(state), action, theta), -1)
+    def apply_difference(self, state, difference):
+        _, networks, _ = _runtime()
+        return networks.apply_difference(state, difference)
 
-        def step(self, state, action, theta):
-            tokens = self.in_norm(self.inputs(state, action, theta)).unsqueeze(-2)
-            increment = networks.run_network(self.net, tokens, self.amp_dtype).squeeze(-2)
-            return networks.apply_difference(state, increment * self.out_norm.std() + self.out_norm.mean)
+    def observation_errors(self, prediction, reference, *, output_std, error_floor):
+        from .objective import sensor_observable_errors, synthetic_sensor_observations
 
-        def rollout(self, state0, actions, theta):
-            """Predict every 2 ms state from full flat states and action29 rows."""
-            state = unflatten_state(state0)
-            predictions = []
-            for step in range(actions.shape[1]):
-                state = self.step(state, actions[:, step], theta)
-                predictions.append(state)
-            return tuple(torch.stack([item[i] for item in predictions], 1) for i in range(len(state)))
+        observed = synthetic_sensor_observations(reference)
+        return sensor_observable_errors(
+            prediction,
+            gyro_obs=observed.gyro_obs,
+            q_obs=observed.q_obs,
+            dq_obs=observed.dq_obs,
+            output_std=output_std,
+            error_floor=error_floor,
+        )
 
-        def errors(self, prediction, reference):
-            """Return the unchanged full 70-channel world-model training loss."""
-            scale = torch.maximum(self.out_norm.std(), self.error_floor)
-            return ((networks.state_difference(unflatten_state(reference), prediction) / scale) ** 2).mean(-1)
-
-        def sensor_errors(self, prediction, *, gyro_obs, q_obs, dq_obs):
-            from .objective import sensor_observable_errors
-
-            return sensor_observable_errors(
-                prediction,
-                gyro_obs=gyro_obs,
-                q_obs=q_obs,
-                dq_obs=dq_obs,
-                output_std=self.out_norm.std(),
-                error_floor=self.error_floor,
-            )
-
-    return ParamWorldModel
+    def rmse_parts(self, prediction, reference):
+        return rmse_parts(prediction, reference)
 
 
-def __getattr__(name):
-    if name == "ParamWorldModel":
-        return _model_class()
-    raise AttributeError(name)
+def ParamWorldModel(
+    theta_dim: int = DIM,
+    *,
+    amp_dtype="bfloat16",
+    floor_scale: float = 0.1,
+    architecture: str = "baseline",
+    physics_dt: float = 0.002,
+    control_dt: float = 0.02,
+    **_extra,
+):
+    """Construct the G1 parameter-conditioned ParallelNeRD via the generic factory."""
+    if theta_dim != DIM or architecture != "baseline":
+        raise ValueError("Only the baseline 326-parameter G1 world model is supported")
+    if not math.isclose(float(floor_scale), 0.1, rel_tol=0, abs_tol=1e-8):
+        raise ValueError("The 2 ms G1 world model requires error-floor scale 0.1")
+    if not math.isclose(float(physics_dt), 0.002, rel_tol=0, abs_tol=1e-12) or not math.isclose(
+        float(control_dt), 0.02, rel_tol=0, abs_tol=1e-12
+    ):
+        raise ValueError("G1 world-model physics/control timing must be 2 ms/20 ms")
+    model = create_world_model(
+        G1StateSpace(),
+        action_dim=29,
+        parameter_dim=theta_dim,
+        floor_scale=floor_scale,
+        amp_dtype=amp_dtype,
+        physics_dt=physics_dt,
+        control_dt=control_dt,
+        system_name="g1",
+    )
+    if sum(p.numel() for p in model.net.parameters()) != PARAMETER_COUNT:
+        raise RuntimeError("ParallelNeRD runtime does not match the 3,713,436-parameter baseline")
+    return model
 
 
 def load_world_model(path: str | Path, device="cpu", *, freeze=True, amp_dtype="checkpoint"):
-    """Load strict baseline weights, including the original unversioned checkpoint.
-
-    Missing ``model_config`` means the original baseline with bfloat16 network
-    execution, 2 ms physics, 20 ms controls, and a 0.1 error-floor scale. The
-    complete state dict, including normalizers and floors, is always required.
-    """
+    """Load strict baseline weights, including the retained unversioned checkpoint."""
     torch, _, _ = _runtime()
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(checkpoint, dict) or "model" not in checkpoint:
@@ -154,13 +125,16 @@ def load_world_model(path: str | Path, device="cpu", *, freeze=True, amp_dtype="
         "physics_dt": 0.002,
         "control_dt": 0.02,
     }
-    config.update(checkpoint.get("model_config", {}))
+    raw_config = dict(checkpoint.get("model_config", {}))
+    if raw_config.get("system") not in (None, "g1") or raw_config.get("morphology") not in (None, "g1"):
+        raise ValueError("Checkpoint belongs to another system")
+    config.update(raw_config)
     timing = checkpoint.get("timing", {})
     if timing.get("physics_dt", timing.get("simulation_dt", 0.002)) != 0.002 or timing.get("control_dt", 0.02) != 0.02:
         raise ValueError("Checkpoint timing differs from 2 ms/20 ms")
     if amp_dtype != "checkpoint":
         config["amp_dtype"] = amp_dtype
-    model = _model_class()(**config)
+    model = ParamWorldModel(**config)
     model.load_state_dict(checkpoint["model"], strict=True)
     expected_floor = torch.tensor(_ERROR_FLOOR) * 0.1
     if not torch.allclose(model.error_floor.cpu(), expected_floor, rtol=1e-6, atol=0):

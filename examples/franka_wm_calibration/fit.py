@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import json
-import math
 from pathlib import Path
 
 import numpy as np
@@ -148,26 +147,12 @@ def map_starts(fitting, trajectories, starts, window):
 
 
 def dense_loss(model, data, trajectories, starts, theta, device, *, window=32, grad=False, chunk=512):
-    """Sum normalized encoder position/velocity loss over time, then mean batch."""
-    import torch  # noqa: PLC0415
+    """Sum normalized encoder position/velocity loss over time via the shared loss."""
+    from newton_calibration.world_model import dense_world_model_loss  # noqa: PLC0415
 
-    if not len(trajectories) or chunk < 1:
-        raise ValueError("A nonempty Franka window batch is required")
-    total = 0.0
-    with torch.set_grad_enabled(grad):
-        for first in range(0, len(trajectories), chunk):
-            states, actions, _ = data.gather(trajectories[first : first + chunk], starts[first : first + chunk], window)
-            states = torch.from_numpy(states).to(device)
-            actions = torch.from_numpy(actions).to(device)
-            prediction = model.rollout(states[:, 0], actions, theta.expand(len(states), -1))
-            errors = model.sensor_errors(prediction, q_obs=states[:, 1:, :7], dq_obs=states[:, 1:, 7:]).sum(1)
-            if grad:
-                (errors.sum() / len(trajectories)).backward()
-            total += float(errors.detach().sum())
-    result = total / len(trajectories)
-    if not math.isfinite(result):
-        raise FloatingPointError("Nonfinite Franka SysID loss")
-    return result
+    return dense_world_model_loss(
+        model, data, trajectories, starts, theta, device, window=window, grad=grad, chunk=chunk
+    )
 
 
 def calibration_inputs(data, ideal, model, split_manifest, robot, device, settings, profile):
@@ -176,7 +161,7 @@ def calibration_inputs(data, ideal, model, split_manifest, robot, device, settin
     from .params import DIM, Ideal  # noqa: PLC0415
     from .wm import load_world_model  # noqa: PLC0415
 
-    observed = Trajectories(data, robot_ids=[str(robot)], load_theta=False, verify_files=True)
+    observed = Trajectories(data, robot_ids=[str(robot)], load_theta=False, verify_files=True, preload=True)
     if observed.manifest["kind"] != "target":
         raise ValueError("Franka identification requires blind target observations")
     if observed.manifest["protocol"].get("ideal_sha256") != sha256_file(ideal):

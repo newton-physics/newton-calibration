@@ -215,8 +215,8 @@ class TestFrankaEvaluationBindings(unittest.TestCase):
             receipt = {
                 "status": "complete",
                 "method": "wm",
-                "robot": "franka",
-                "robot_config": {"robot": "franka"},
+                "system": "franka",
+                "system_config": {"system": "franka"},
                 "optimizer_updates": 2,
                 "last_iteration": 2,
                 "skipped_non_finite": 0,
@@ -226,7 +226,7 @@ class TestFrankaEvaluationBindings(unittest.TestCase):
                 "world_model_retrained": False,
                 "model_sha256": sha256_file(root / "model.pt"),
                 "timing": profile["timing"],
-                "dimensions": {"joint_count": 7, "state_dim": 14, "parameter_dim": 77},
+                "dimensions": {"state_dim": 14, "action_dim": 7, "parameter_dim": 77},
                 "data_sha256": evaluation._identity(observed),
                 "input_sha256": {
                     "model": sha256_file(root / "model.pt"),
@@ -259,9 +259,9 @@ class TestFrankaEvaluationBindings(unittest.TestCase):
             ideal = root / "ideal.json"
             ideal.write_text(json.dumps({"ideal": True}))
             profile = {
-                "robot": {"name": "franka"},
+                "system": {"name": "franka"},
                 "timing": {"physics_dt": 0.002, "control_dt": 0.02},
-                "dataset": {"robots": [0]},
+                "dataset": {"targets": [0]},
                 "adapter_options": {"smoke": True},
             }
             paths = {"evaluations": root / "evaluation", "ideal": ideal, "protocol": root / "protocol.json"}

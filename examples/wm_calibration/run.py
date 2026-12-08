@@ -17,7 +17,7 @@ from .config import load_adapter, profile_identity
 
 
 def create_parser():
-    """Build the lightweight shared parser requiring an explicit robot profile."""
+    """Build the lightweight shared parser requiring an explicit system profile."""
     parser = _create_parser()
     parser.description = __doc__
     return parser
@@ -28,7 +28,7 @@ def parse_args(argv: list[str] | None = None) -> tuple:
     parser = create_parser()
     args = parser.parse_args(argv)
     validate_args(args, parser)
-    return args, args.robot_profile
+    return args, args.profile
 
 
 def stage_plan(args) -> list[str]:
@@ -43,13 +43,13 @@ def stage_plan(args) -> list[str]:
 
 def stage_commands(args, stage: str, profile: dict | None = None) -> list[list[str]]:
     """Build the selected adapter's exact subprocess arguments without side effects."""
-    profile = args.robot_profile if profile is None else profile
+    profile = args.profile if profile is None else profile
     return load_adapter(profile["adapter"]).commands(stage, args, profile)
 
 
 def execute_stage(args, stage: str, profile: dict | None = None) -> None:
     """Run one selected adapter stage in the explicitly chosen scientific runtime."""
-    profile = args.robot_profile if profile is None else profile
+    profile = args.profile if profile is None else profile
     if args.dry_run:
         for command in stage_commands(args, stage, profile):
             print(shlex.join(command), flush=True)
@@ -64,8 +64,8 @@ def invocation_record(args) -> dict:
         for name, value in vars(args).items()
         if not name.startswith("_")
     }
-    values["effective_profile"] = values.pop("robot_profile")
-    values["robot_profile"] = profile_identity(args.robot_profile)
+    values["effective_profile"] = values.pop("profile")
+    values["profile_identity"] = profile_identity(args.profile)
     return values
 
 
@@ -74,9 +74,9 @@ def main(argv: list[str] | None = None) -> int:
     args, profile = parse_args(argv)
     stages = stage_plan(args)
     summary = {
-        "robot_profile": profile_identity(profile),
+        "profile_identity": profile_identity(profile),
         "adapter": profile["adapter"],
-        "robot": profile["robot"],
+        "system": profile["system"],
         "timing": profile["timing"],
         "stages": stages,
     }

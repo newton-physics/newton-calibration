@@ -1,5 +1,15 @@
 {
   "schema_version": 1,
+  "adapter": "examples.franka_wm_calibration.workflow",
+  "system": {
+    "name": "franka",
+    "state_dim": 14,
+    "action_dim": 7,
+    "parameter_dim": 77,
+    "observation_channels": 14,
+    "loss_denominator": 14,
+    "joint_count": 7
+  },
   "timing": {
     "physics_dt": 0.002,
     "control_dt": 0.02
@@ -34,7 +44,7 @@
   },
   "dataset": {
     "count": 5,
-    "robots": [
+    "targets": [
       0,
       1,
       2,
@@ -60,18 +70,6 @@
   "runtime": {
     "device": "cuda:0"
   },
-  "robot": {
-    "name": "franka",
-    "joint_count": 7,
-    "state_dim": 14,
-    "parameter_dim": 77,
-    "sensor_channels": [
-      14,
-      14
-    ],
-    "loss_denominator": 14
-  },
-  "adapter": "examples.franka_wm_calibration.workflow",
   "adapter_options": {
     "smoke": false
   }

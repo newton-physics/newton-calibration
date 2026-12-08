@@ -38,7 +38,7 @@ def identify(
     model: str | Path,
     device: str = "cuda",
     settings: Mapping[str, Any] | None = None,
-    robot_profile: Mapping[str, Any] | None = None,
+    profile: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run fixed Adam identification and export the unaccepted last-update candidate."""
     from .arguments import IDENTIFICATION
@@ -47,10 +47,10 @@ def identify(
     from .parameters import DIM, Ideal
 
     config = {**IDENTIFICATION, **dict(settings or {})}
-    if robot_profile is None:
+    if profile is None:
         from examples.wm_calibration.config import load_profile
 
-        robot_profile = load_profile(Path(__file__).parents[1] / "wm_calibration/configs/g1.json")
+        profile = load_profile(Path(__file__).parents[1] / "wm_calibration/configs/g1.json")
     paths = {
         name: Path(value).resolve()
         for name, value in (
@@ -105,4 +105,4 @@ def identify(
             for name in ("calibration.py", "data.py", "model.py", "objective.py", "parameters.py")
         ],
     }
-    return fit_world_model_parameters(case, out, settings=config, device=device, robot_profile=robot_profile)
+    return fit_world_model_parameters(case, out, settings=config, device=device, profile=profile)

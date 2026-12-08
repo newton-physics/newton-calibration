@@ -13,12 +13,11 @@ import importlib
 import importlib.metadata
 import json
 import os
-import shlex
 import shutil
-import subprocess
-import sys
 import time
 from pathlib import Path
+
+from examples.wm_calibration.subprocess_runner import execute_commands
 
 _REPOSITORY = Path(__file__).resolve().parents[2]
 _PACKAGE = "examples.franka_wm_calibration"
@@ -40,14 +39,15 @@ def validate_profile(profile) -> None:
     """Require the seven-axis fixed-base Franka encoder state/loss contract."""
     expected = {
         "name": "franka",
-        "joint_count": 7,
         "state_dim": 14,
+        "action_dim": 7,
         "parameter_dim": 77,
-        "sensor_channels": [14, 14],
+        "observation_channels": 14,
         "loss_denominator": 14,
+        "joint_count": 7,
     }
-    if profile["robot"] != expected:
-        raise ValueError("Franka FR3 requires joints7/state14/theta77/encoder14 loss")
+    if any(profile["system"].get(key) != value for key, value in expected.items()):
+        raise ValueError("Franka FR3 requires joints7/state14/action7/theta77/encoder14 loss")
     if profile["timing"] != {"physics_dt": 0.002, "control_dt": 0.02}:
         raise ValueError("Franka requires 2 ms physics/recording and 20 ms controls")
     options = profile.get("adapter_options", {})
@@ -65,14 +65,14 @@ def validate_profile(profile) -> None:
     if options.keys() - allowed or not isinstance(options.get("smoke", False), bool):
         raise ValueError("Unknown Franka adapter options or non-boolean smoke marker")
     dataset = profile["dataset"]
-    if dataset["robots"] != list(range(dataset["count"])):
+    if dataset.get("targets") != list(range(dataset.get("count", 0))):
         raise ValueError("Franka configuration IDs must be contiguous from zero")
     if not options.get("smoke", False):
-        if dataset["count"] != 5 or dataset["development_windows"] != 288:
+        if dataset.get("count") != 5 or dataset.get("development_windows") != 288:
             raise ValueError("Full Franka runs require five configurations and 288 development windows")
         if any(key in options for key in allowed - {"smoke", "seed"}):
             raise ValueError("Reduced Franka collection settings require adapter_options.smoke=true")
-    if profile["evaluation"]["rotations"] != 3 or dataset["train_offsets"] != [0, 1, 2, 3]:
+    if profile["evaluation"].get("rotations") != 3 or dataset.get("train_offsets") != [0, 1, 2, 3]:
         raise ValueError("Franka uses four WM episodes per configuration and three replay rotations")
 
 
@@ -125,47 +125,15 @@ def runtime_environment(args=None, profile=None):
 
 def execute(stage, args, profile):
     """Execute a stage and retain its exact command, exit status and duration."""
-    from examples.wm_calibration.config import profile_identity
-
-    for index, command in enumerate(commands(stage, args, profile)):
-        print(shlex.join(command), flush=True)
-        if args.dry_run:
-            continue
-        logs = layout(args)["workspace"] / "logs"
-        logs.mkdir(parents=True, exist_ok=True)
-        stem = f"{stage}-{time.time_ns()}-{index}"
-        started = time.time()
-        with (logs / f"{stem}.log").open("x") as stream:
-            process = subprocess.Popen(
-                command,
-                cwd=args.runtime_root or _REPOSITORY,
-                env=runtime_environment(),
-                stdout=stream,
-                stderr=subprocess.STDOUT,
-            )
-            try:
-                code = process.wait()
-            except KeyboardInterrupt:
-                process.terminate()
-                try:
-                    process.wait(timeout=10)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
-                raise
-        _write(
-            logs / f"{stem}.json",
-            {
-                "argv": command,
-                "returncode": code,
-                "started_unix": started,
-                "duration_seconds": time.time() - started,
-                "robot_profile": profile_identity(profile),
-            },
-        )
-        if code:
-            print((logs / f"{stem}.log").read_text()[-12000:], file=sys.stderr)
-            raise subprocess.CalledProcessError(code, command)
+    execute_commands(
+        stage,
+        commands(stage, args, profile),
+        workspace=layout(args)["workspace"],
+        cwd=args.runtime_root or _REPOSITORY,
+        env=runtime_environment(),
+        dry_run=args.dry_run,
+        profile=profile,
+    )
 
 
 def _check(args, profile):
@@ -181,7 +149,7 @@ def _check(args, profile):
     for name, expected in manifest["physicsnemo_robotics"]["module_sha256"].items():
         if hashlib.sha256((source / name).read_bytes()).hexdigest() != expected:
             raise ValueError(f"ParallelNeRD source differs from the pinned runtime: {name}")
-    result = {"status": "complete", "robot": "franka", "packages": versions, "timing": profile["timing"]}
+    result = {"status": "complete", "system": "franka", "packages": versions, "timing": profile["timing"]}
     _write(layout(args)["workspace"] / "runtime_check.json", result)
     return result
 
@@ -200,7 +168,7 @@ def _probe(args, profile):
         **profile["timing"],
     )
     try:
-        return {"status": "complete", "robot": "franka", "robot_model": "Franka Research 3", **with_sim.metadata()}
+        return {"status": "complete", "system": "franka", "robot_model": "Franka Research 3", **with_sim.metadata()}
     finally:
         with_sim.close()
 
@@ -257,9 +225,9 @@ def _prepare(args, profile):
     from .fit import FrozenSplit, freeze_split
 
     paths, result = layout(args), {}
-    for robot in args.robots:
-        data = Trajectories(paths["target"], robot_ids=[str(robot)], load_theta=False, verify_files=True)
-        path = paths["manifests"] / f"robot_{robot}.json"
+    for target in args.targets:
+        data = Trajectories(paths["target"], robot_ids=[str(target)], load_theta=False, verify_files=True)
+        path = paths["manifests"] / f"robot_{target}.json"
         if not path.exists():
             freeze_split(
                 data,
@@ -269,7 +237,7 @@ def _prepare(args, profile):
                 seed=args.seed,
             )
         split = FrozenSplit(data, path, args.window)
-        result[str(robot)] = {"development_windows": len(split.development), "fit_windows": int(split.counts.sum())}
+        result[str(target)] = {"development_windows": len(split.development), "fit_windows": int(split.counts.sum())}
     return result
 
 
@@ -279,23 +247,23 @@ def _identify(args, profile):
     from .fit import calibration_inputs
 
     paths, result = layout(args), {}
-    for robot in args.robots:
+    for target in args.targets:
         case = calibration_inputs(
             paths["target"],
             paths["ideal"],
             paths["model"],
-            paths["manifests"] / f"robot_{robot}.json",
-            robot,
+            paths["manifests"] / f"robot_{target}.json",
+            target,
             args.device,
             profile["identification"],
             profile,
         )
-        result[str(robot)] = fit_world_model_parameters(
+        result[str(target)] = fit_world_model_parameters(
             case,
-            paths["fits"] / f"robot_{robot}",
+            paths["fits"] / f"robot_{target}",
             settings=profile["identification"],
             device=args.device,
-            robot_profile=profile,
+            profile=profile,
         )
     return result
 
@@ -303,7 +271,7 @@ def _identify(args, profile):
 def _evaluate(args, profile):
     from .evaluation import run_evaluation
 
-    return run_evaluation(layout(args), robot_ids=args.robots, profile=profile, device=args.device)
+    return run_evaluation(layout(args), robot_ids=args.targets, profile=profile, device=args.device)
 
 
 def _report(args, profile):

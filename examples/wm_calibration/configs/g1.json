@@ -1,5 +1,15 @@
 {
   "schema_version": 1,
+  "adapter": "examples.g1_wm_calibration.adapter",
+  "system": {
+    "name": "g1",
+    "state_dim": 71,
+    "action_dim": 29,
+    "parameter_dim": 326,
+    "observation_channels": 61,
+    "loss_denominator": 70,
+    "joint_count": 29
+  },
   "timing": {
     "physics_dt": 0.002,
     "control_dt": 0.02
@@ -34,7 +44,7 @@
   },
   "dataset": {
     "count": 5,
-    "robots": [
+    "targets": [
       0,
       1,
       2,
@@ -65,17 +75,5 @@
   },
   "runtime": {
     "device": "cuda:0"
-  },
-  "robot": {
-    "name": "g1",
-    "joint_count": 29,
-    "state_dim": 71,
-    "parameter_dim": 326,
-    "sensor_channels": [
-      61,
-      70
-    ],
-    "loss_denominator": 70
-  },
-  "adapter": "examples.g1_wm_calibration.adapter"
+  }
 }

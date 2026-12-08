@@ -177,3 +177,22 @@ class TestFrankaWMData(unittest.TestCase):
         self.assertEqual(sampling_timing(), (0.002, 0.02, 10))
         with self.assertRaises(ValueError):
             sampling_timing(0.003, 0.02)
+
+    def test_preloaded_trajectories_match_mmap_bitwise_and_detect_disk_tampering(self):
+        """Keep in-memory preloaded sampling bitwise identical while preserving disk integrity checks."""
+        self._collect("wm")
+        streamed = Trajectories(self.root / "wm", load_theta=True, verify_files=True, preload=False)
+        preloaded = Trajectories(self.root / "wm", load_theta=True, verify_files=True, preload=True)
+        for sample_seed in (0, 7):
+            s0, a0, c0 = streamed.sample(16, 10, np.random.default_rng(sample_seed))
+            s1, a1, c1 = preloaded.sample(16, 10, np.random.default_rng(sample_seed))
+            np.testing.assert_array_equal(s1, s0)
+            np.testing.assert_array_equal(a1, a0)
+            np.testing.assert_array_equal(c1, c0)
+        self.assertFalse(preloaded._cache)
+        preloaded.verify_unchanged()
+        arrays = np.load(self.root / "wm" / preloaded.episodes[0]["states"], mmap_mode="r+")
+        arrays[0, 0] += 0.25
+        arrays.flush()
+        with self.assertRaisesRegex(ValueError, "SHA mismatch"):
+            preloaded.verify_unchanged()
