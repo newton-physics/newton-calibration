@@ -59,6 +59,7 @@ sys.meta_path.insert(0, BlockOptional())
 import newton_calibration
 from newton_calibration.examples import make_tuning
 from newton_calibration.migrate_asset import migrate_asset
+import newton_calibration.sources
 for name in newton_calibration.__all__:
     assert getattr(newton_calibration, name) is not None
 """

@@ -13,7 +13,7 @@ These interfaces apply to the version shown in the page header. Import core clas
 
 | Responsibility | Interfaces |
 |---|---|
-| Observations | [Evidence and Experiment](#evidence-and-experiment-store-observations) |
+| Observations | [Evidence and Experiment](#evidence-and-experiment-store-observations), [FileSource](#filesource-fetches-pinned-source-files) |
 | Search values and fixed conditions | [Parameters](#parameter-and-parameters-define-the-search-space), [Template](#template-fixes-a-runs-configuration) |
 | Simulation | [Asset, Environment, Trace](#asset-environment-and-trace-connect-the-simulator), [Rollout](#batchenvironment-rollout-and-episode-execute-candidates) |
 | Scoring, search, and stopping | [Evaluator](#evaluator-converts-trajectories-into-objectives-and-constraints), [Optimizer](#optimizer-gridsearch-and-cmaes-propose-candidates), [Decision](#decision-controls-budgets-and-stopping) |
@@ -25,6 +25,31 @@ These interfaces apply to the version shown in the page header. Import core clas
 See {py:class}`~newton_calibration.Experiment` and {py:class}`~newton_calibration.Evidence`.
 
 Robot channels might be `[q_1, …, q_n, qd_1, …, qd_n]` with separate position and velocity scales. Cable centerlines can be flattened into channels at fixed arc-length samples, with masks for occlusion and initialization windows. Register independent real recordings as separate `Experiment`s and preserve acquisition relationships with `group`. Document channel order, frames, and units.
+
+## FileSource fetches pinned source files
+
+See {py:class}`~newton_calibration.sources.FileSource`, {py:class}`~newton_calibration.sources.FileSourceLocal`, {py:class}`~newton_calibration.sources.FileSourceHuggingFace`, and {py:func}`~newton_calibration.sources.file_sha256`.
+
+`newton_calibration.sources` locates evidence and asset files by relative path and, when a SHA-256 is declared, checks it before use, so a run reads exactly the recorded bytes. Record `file_sha256` of files read without a declared digest in `Evidence(sources=...)`. Import it from that module; it is not part of the root namespace.
+
+```text
+FileSourceLocal(root)
+FileSourceHuggingFace(repo_id, revision, *, repo_type="dataset", cache_dir=None)
+FileSource.fetch(relative, sha256=None) -> Path
+FileSource.fetch_all({relative: sha256 or None, ...} | [relative, ...]) -> {relative: Path}
+FileSource.provenance -> dict
+file_sha256(path) -> str
+```
+
+| Member | Usage |
+|---|---|
+| `FileSourceLocal` | Files under `root`, for example an offline copy of a repository. Paths that leave `root` are rejected |
+| `FileSourceHuggingFace` | Downloads each file over HTTPS with the Python standard library into `cache_dir` (default `~/.cache/newton-calibration/huggingface`) and reuses it on later fetches. Set `HF_TOKEN` for gated or private repositories. `revision` must be a full 40-digit commit hash; branch and tag names are rejected because they can move. `repo_type` is `"dataset"`, `"model"` or `"space"` |
+| `fetch` | Returns the local path; with a digest, checks it first, and a malformed or different digest raises `ValueError`. Without one, returns the located file unchecked |
+| `fetch_all` | Fetches a `{path: digest or None}` mapping or a list of paths, preserving order |
+| `provenance` | Provider, repository, type and revision, for `Evidence(sources=...)` |
+
+Subclass `FileSource` and implement `locate()` and `provenance` for another provider. The [actuator example](../examples/actuator_calibration/data.py) reads its recordings and robot USD this way.
 
 ## Parameter and Parameters define the search space
 
@@ -139,7 +164,8 @@ Identifiability analysis uses finite differences at the same three anchors in no
 |---|---|
 | `resolved.json` | Observations, frozen configuration, identities, and versions needed to reconstruct the problem |
 | `run_state.json` | Budget use, decisions, and phase state |
-| `batches/*.json`, `checkpoints/*.pkl` | Candidate evaluation records and optimizer state |
+| `batches/*.json`, `checkpoints/*.pkl` | Candidate evaluation records and optimizer state. Records contain traces and features unless `record_traces=False` |
+| `analysis/sensitivity.npz` | Sensitivity Jacobians when `record_traces=False` |
 | `candidate_asset.json` | Candidate saved on reaching export, with acceptance recorded separately |
 | `result.json` | Stopping reason, acceptance, parameters, and result paths |
 | `comparison.usda` | Visualization exported from saved trajectories |
