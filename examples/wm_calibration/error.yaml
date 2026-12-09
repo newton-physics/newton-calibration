@@ -1,0 +1,35 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The Newton Developers
+# SPDX-License-Identifier: Apache-2.0
+
+# Shared physical parameter perturbation bounds and USD sampling settings for all robots.
+# Normalized parameters theta in [-1, 1] map linearly to these physical ranges.
+
+# Relative / absolute half-ranges for [-1, 1] normalized parameters:
+mass_rel: 0.05              # m0 * (1 + mass_rel * theta)
+com_m: 0.010                # c0 + com_m * theta [m]
+inertia_rel: 0.20           # diag0 * (1 + inertia_rel * theta)
+offset_rad: 0.010           # joint encoder zero offset [rad]
+armature_rel: 0.20          # A0 * (1 + armature_rel * theta)
+friction_effort_frac: 0.01  # [0, 0.01 * effort_limit] [N*m]
+damping_kd_frac: 0.10       # [0, 0.10 * Kd] [N*m*s/rad]
+
+# Optional per-body pattern overrides (fnmatch) for larger trunk/root links:
+body_overrides:
+  pelvis:
+    mass_rel: 0.10
+    com_m: 0.020
+  "*torso*":
+    mass_rel: 0.10
+    com_m: 0.020
+
+# Number of generated standalone USDs and sampling hyperparameters:
+num_real: 5                 # cfgs/robot/real_cfgs/<name>_0..4.usd (SysID targets)
+num_rand: 1024              # cfgs/robot/rand_cfgs/<name>_0..1023.usd (WM train)
+num_val: 64                 # cfgs/robot/rand_cfgs/<name>_1024..1087.usd (WM dev)
+seed: 20261202              # sampling seed for rand_cfgs (train + val)
+real_seed: 20261204         # sampling seed for real_cfgs targets
+real_sampling: uniform      # target distribution (uniform | sobol)
+rand_sampling: sobol        # WM training distribution (sobol | uniform)
+inertia_triangle_margin: 1.0e-9
+sobol_batch_size: 1024
+max_rejection_draws: 1000000

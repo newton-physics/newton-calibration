@@ -16,3 +16,11 @@ docs/_build/
 docs/calibration/_generated/
 workspace/*
 !workspace/.gitkeep
+
+# Generated WM calibration USDs, datasets, trained models, evaluation outputs, and local assets.
+examples/wm_calibration/*/assets/
+examples/wm_calibration/*/cfgs/robot/
+examples/wm_calibration/*/datasets/
+examples/wm_calibration/*/models/
+examples/wm_calibration/*/outputs/
+MUJOCO_LOG.TXT

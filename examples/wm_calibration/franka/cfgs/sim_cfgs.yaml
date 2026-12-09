@@ -1,0 +1,190 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The Newton Developers
+# SPDX-License-Identifier: Apache-2.0
+
+# Franka Panda world-model SysID configuration (50 Hz FlashNeRD + Huber SysID).
+
+system:
+  name: franka
+  # Loaded directly from Isaac Lab's asset library (override via --base-usd if using a local USD).
+  base_usd: "isaaclab_assets.robots.franka:FRANKA_PANDA_CFG"
+  usd_variants:
+    Physics: mujoco
+    Colliders: primitives
+  floating_base: false
+  bodies:
+    - panda_link1
+    - panda_link2
+    - panda_link3
+    - panda_link4
+    - panda_link5
+    - panda_link6
+    - panda_link7
+  joints:
+    - panda_joint1
+    - panda_joint2
+    - panda_joint3
+    - panda_joint4
+    - panda_joint5
+    - panda_joint6
+    - panda_joint7
+
+solver:
+  njmax: 256
+  nconmax: 64
+  cone: pyramidal
+  integrator: implicitfast
+  use_mujoco_contacts: true
+  num_substeps: 1
+  use_cuda_graph: false
+  env_spacing: 2.0
+  joint_limit_tolerance_rad: 0.1
+  rigid_linear_damping: 0.0
+  rigid_angular_damping: 0.0
+  self_collision_enabled: false
+
+actuators:
+  stiffness: 80.0
+  damping: 4.0
+  armature:
+    panda_joint1: 0.1
+    panda_joint2: 0.1
+    panda_joint3: 0.1
+    panda_joint4: 0.1
+    panda_joint5: 0.1
+    panda_joint6: 0.1
+    panda_joint7: 0.1
+  effort:
+    panda_joint1: 87.0
+    panda_joint2: 87.0
+    panda_joint3: 87.0
+    panda_joint4: 87.0
+    panda_joint5: 12.0
+    panda_joint6: 12.0
+    panda_joint7: 12.0
+  home_joint_pos:
+    panda_joint1: 0.0
+    panda_joint2: -0.4
+    panda_joint3: 0.0
+    panda_joint4: -2.3
+    panda_joint5: 0.0
+    panda_joint6: 1.9
+    panda_joint7: 0.7
+  joint_lower: [-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973]
+  joint_upper: [2.8973, 1.7628, 2.8973, -0.0698, 2.8973, 3.7525, 2.8973]
+  fixed_joints:
+    panda_finger_joint1: 0.04
+    panda_finger_joint2: 0.04
+  fixed_joint_stiffness: 2000.0
+  fixed_joint_damping: 100.0
+  fixed_joint_effort: 200.0
+
+controller:
+  type: multisine_pd
+  harmonics: 3
+  freq_range_hz: [0.08, 0.45]
+  amp_limit_rad: 0.32
+  amp_scale_range: [0.65, 1.0]
+  margin_frac: 0.25
+  safety_margin_rad: 0.02
+  ramp_tau_s: 0.6
+
+wm_sim:
+  physics_dt: 0.002
+  control_dt: 0.02
+  record_dt: 0.02
+  episodes_per_config: 4
+  duration_s: 10.0
+  num_envs: 512
+  seed: 1701
+  device: cuda:0
+  log_every: 1000
+
+sysid_sim:
+  physics_dt: 0.002
+  control_dt: 0.02
+  record_dt: 0.02
+  episodes_per_target: 40
+  heldout_count: 4
+  duration_s: 10.0
+  num_envs: 40
+  seed: 11701
+  device: cuda:0
+  log_every: 1000
+
+world_model:
+  model_dt: 0.02
+  window: 32
+  batch_size: 2048
+  training_mode: one_step
+  optimizer: muon
+  lr: 0.002
+  weight_decay: 0.01
+  lr_schedule: cosine
+  warmup_updates: 0
+  min_lr_ratio: 0.0
+  noise: 0.1
+  error_kind: absolute
+  grad_clip_norm: 1.0
+  max_updates: 30000
+  fixed_steps: true
+  eval_every: 2000
+  progress_every: 500
+  patience: 5
+  min_improvement: 0.01
+  floor_scale: 1.0
+  error_floor: [0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05]
+  in_norm_eps: 1.0e-6
+  out_norm_eps: 1.0e-6
+  norm_max_count: 2.0e8
+  feature_limit: 10.0
+  norm_samples: 4000000
+  norm_chunk: 100000
+  norm_seed: 1
+  eval_seed: 12345
+  eval_batch: 2048
+  eval_horizons:
+    1: 2048
+    5: 2048
+    16: 2048
+    32: 1024
+  eval_window_count: 1024
+  eval_min_stride: 50
+  smoke_eval_windows: 8
+  prefetch_workers: 4
+  prefetch_queue_size: 8
+  preload_limit_gb: 4.0
+  amp_dtype: bfloat16
+  temporal_attention_spans: [4, 4, 4, 4]
+  head_count: 8
+  head_dim: 64
+  ffn_dim: 1024
+  readout_hidden_dim: 256
+  seed: 0
+
+sysid:
+  steps: 800
+  batch_size: 512
+  imagine_steps: 16
+  lr: 0.01
+  loss_type: huber
+  huber_delta: 2.0
+  grad_clip_norm: 10.0
+  prior_weight: 1.0
+  prior_blocks: []
+  adam_betas: [0.9, 0.999]
+  adam_epsilon: 1.0e-8
+  eval_every: 25
+  development_windows: 288
+  dev_grid_step: 40
+  sensor_only: true
+  chunk_size: 512
+  seed: 0
+
+evaluation:
+  open_window_control_steps: 256
+  open_score_control_steps: 100
+  rotations: 3
+  heldout_count: 4
+  nerd_batch_size: 256
+  preload_limit_gb: 4.0
+  device: cuda:0
