@@ -7,11 +7,8 @@
 import importlib.util
 import json
 import math
-import sys
 import tempfile
 import unittest
-from contextlib import contextmanager, redirect_stdout
-from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -67,20 +64,10 @@ class TestWorldModelLearningPlan(unittest.TestCase):
         with self.assertRaises(ValueError):
             world_model_learning_rate(0, settings)
 
-    def test_profile_and_g1_cli_training_settings_are_compatible_with_scheduler(self):
-        """Accept profile and G1 CLI training settings without hidden schedule keys."""
-        from examples.g1_wm_calibration import arguments as g1_arguments
-        from examples.g1_wm_calibration import wm_training as g1_wm_training
-        from newton_calibration.world_model import load_profile
-
-        profile = load_profile(Path(__file__).parents[2] / "examples/wm_calibration/configs/g1.json")
-        self.assertEqual(world_model_learning_rate(1, profile["world_model"]["training"]), 1.0)
-        args = g1_arguments.create_parser().parse_args(
-            ["train-wm", "--config", str(Path(__file__).parents[2] / "examples/wm_calibration/configs/g1.json")]
-        )
-        effective = g1_wm_training._settings(g1_arguments.world_model_settings(args))
-        self.assertEqual(world_model_learning_rate(1, effective), 1.0)
-        self.assertEqual(world_model_learning_rate(effective["max_updates"], effective), 1.0)
+    def test_default_scheduler_accepts_minimal_settings_without_hidden_keys(self):
+        """Accept training dicts omitting optional warmup_updates and lr_schedule keys."""
+        self.assertEqual(world_model_learning_rate(1, {"max_updates": 30000}), 1.0)
+        self.assertEqual(world_model_learning_rate(30000, {"max_updates": 30000}), 1.0)
 
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "optional Torch execution")
@@ -282,7 +269,7 @@ class TestWorldModelLearning(unittest.TestCase):
         """Serialize an invalid batch as null and recover on the next finite update."""
         import torch
 
-        from examples.g1_wm_calibration.artifacts import write_json
+        from examples.wm_calibration.common import write_json
 
         model = self._model(torch.float32)
         errors, calls = model.errors, []
@@ -401,146 +388,3 @@ class TestWorldModelLearning(unittest.TestCase):
         )
         self.assertEqual(batch_sizes, [4096, 1])
         self.assertEqual(result, {"loss": 5.0, "state@2": math.sqrt(2.5), "state_end@2": 2.0})
-
-    def test_both_example_trainers_complete_one_continuous_adam_run(self):
-        """Keep one Adam instance per adapter through the entire requested budget."""
-        import torch
-
-        from examples.franka_wm_calibration import training as franka
-        from examples.g1_wm_calibration import wm_training as g1
-        from newton_calibration.world_model import load_profile
-
-        timing = {
-            "physics_dt_s": 0.002,
-            "control_dt_s": 0.02,
-            "action_stride": 1,
-            "command_stride": 10,
-        }
-
-        class Data:
-            def __init__(self, franka_data=False, split=0):
-                self.theta = np.zeros((3, 1), np.float32)
-                self.theta_by_config, self.config_keys = {0: 0, 1: 1, 2: 2}, ["train", "dev"]
-                self.config_ids = np.asarray([0, 1] if split == 0 else [2], dtype=np.int64)
-                self.manifest = {"formal": False}
-                self.physics_dt, self.control_dt = 0.002, 0.02
-                self.timing = timing if franka_data else SimpleNamespace(to_dict=lambda: timing)
-                self.table = np.asarray([[0, split]])
-                self.data_sha256, self.corpus_sha256, self.protocol_sha256 = {}, "toy-corpus", "toy-protocol"
-
-            sample = staticmethod(TestWorldModelLearning._data().sample)
-
-            @staticmethod
-            def windows(horizon, *, stride):
-                return np.asarray([[0, 0], [0, 1]])
-
-            @staticmethod
-            def gather(trajectories, starts, horizon):
-                return (
-                    np.zeros((len(trajectories), horizon + 1, 2), np.float32),
-                    np.ones((len(trajectories), horizon, 1), np.float32),
-                    np.zeros(len(trajectories), np.int64),
-                )
-
-            @staticmethod
-            def theta_indices(configs):
-                return np.zeros(len(configs), dtype=np.int64)
-
-            @staticmethod
-            def verify_unchanged():
-                return None
-
-        def model_factory(**kwargs):
-            model = self._model(torch.float32)
-            model.floor_scale = 0.1
-            model.physics_dt, model.control_dt = 0.002, 0.02
-            model.model_config = lambda: {"floor_scale": 0.1, "fixture": True}
-            return model
-
-        def squared_parts(prediction, target):
-            return {"state": (prediction - target).square().mean(-1)}
-
-        fake_g1_model = SimpleNamespace(
-            PARAMETER_COUNT=2,
-            ParamWorldModel=model_factory,
-            rmse_parts=squared_parts,
-        )
-
-        @contextmanager
-        def g1_model_module():
-            name = "examples.g1_wm_calibration.model"
-            previous = sys.modules.get(name)
-            sys.modules[name] = fake_g1_model
-            try:
-                yield
-            finally:
-                if previous is None:
-                    sys.modules.pop(name, None)
-                else:
-                    sys.modules[name] = previous
-
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            with (
-                g1_model_module(),
-                redirect_stdout(StringIO()),
-                patch.object(g1, "_training_shards", return_value=[]),
-                patch.object(g1, "DenseTrajectories", side_effect=lambda *args, **kwargs: Data()),
-                patch.object(g1, "_fit_norms") as normalizers,
-                patch.object(torch.optim, "Adam", wraps=torch.optim.Adam) as optimizer,
-            ):
-                trained = g1.train_world_model(
-                    "toy",
-                    "configs",
-                    root / "g1-training",
-                    device="cpu",
-                    settings=self._settings(norm_samples=3, fixed_steps=True),
-                )
-            self.assertEqual(normalizers.call_count, 1)
-            self.assertEqual(optimizer.call_count, 1)
-            self.assertEqual(trained["completed_updates"], 4)
-
-            profile = load_profile(Path(__file__).parents[2] / "examples/wm_calibration/configs/franka.json")
-            with (
-                patch.object(
-                    franka, "Trajectories", side_effect=lambda *args, **kwargs: Data(True, int(args[1] != ("train",)))
-                ),
-                patch.object(franka, "ParamWorldModel", side_effect=model_factory),
-                patch.object(franka, "assert_model_timing"),
-                patch.object(franka, "fit_norms") as normalizers,
-                patch.object(torch.optim, "Adam", wraps=torch.optim.Adam) as optimizer,
-                patch.object(franka, "rmse_parts", side_effect=squared_parts),
-                patch.object(franka, "source_identity", return_value={"fixture": True}),
-                patch.object(franka, "runtime_signature", return_value={"device": "cpu"}),
-                redirect_stdout(StringIO()),
-            ):
-                franka_overrides = {
-                    key: value
-                    for key, value in self._settings(norm_samples=3, fixed_steps=True).items()
-                    if key not in ("lr_schedule", "warmup_updates")
-                }
-                trained = franka.train(
-                    data="toy",
-                    out=root / "franka-training",
-                    profile=profile,
-                    smoke=True,
-                    overrides=franka_overrides,
-                )
-            self.assertEqual(normalizers.call_count, 1)
-            self.assertEqual(optimizer.call_count, 1)
-            self.assertEqual(normalizers.call_args.kwargs["seed"], 1)
-            self.assertEqual(trained["completed_updates"], 4)
-            for name in ("g1", "franka"):
-                run = json.loads((root / f"{name}-training/run.json").read_text())
-                self.assertEqual(run["settings"]["norm_seed"], 1)
-                self.assertEqual(run["settings"]["eval_seed"], 12345)
-                self.assertEqual(run["settings"]["eval_batch"], 4096)
-                self.assertEqual(run["requested_updates"], 4)
-                self.assertEqual(run["optimizer_updates"], 4)
-                self.assertEqual(run["completed_updates"], 4)
-                self.assertEqual(run["attempted_updates"], 4)
-                self.assertTrue(run["fixed_steps"])
-                self.assertFalse(run["early_stopping"])
-                self.assertEqual(run["settings"]["lr_schedule"], "constant")
-                self.assertEqual(run["settings"]["warmup_updates"], 0)
-                self.assertFalse((root / f"{name}-training/.training.lock").exists())

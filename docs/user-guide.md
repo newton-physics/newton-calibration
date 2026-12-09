@@ -94,12 +94,7 @@ Use a fresh instance for each run. Do not call `prepare()` followed by `run()` o
 
 ## 4. Assemble your own case
 
-For differentiable learned dynamics, the experimental
-[`newton_calibration.world_model`](world-model-calibration.md) module supplies
-shared configuration, WM learning, and fixed-update parameter identification.
-G1 and Franka are example adapters, with the same training recipe and separate
-data/model contracts. New systems supply an adapter and JSON profile without
-adding a robot name to the shared optimizer.
+For differentiable learned dynamics, the experimental [`newton_calibration.world_model`](world-model-calibration.md) module supplies USD parameter perturbation/export, shared FlashNeRD world-model learning, and fixed-update Huber parameter identification. Franka and G1 are YAML-configured examples under `examples/wm_calibration/` sharing one `error.yaml`; new robots supply only `cfgs/sim_cfgs.yaml` without modifying the shared optimizer.
 
 The Newton XPBD example shows the full construction of an asset, environment, evidence, and calibration members through the public API. The cable factory assembles real observations and custom solver members. [Full assembly example](quickstart.md#assemble-the-calibration-yourself) · [Cable factory](../examples/cable_calibration/run.py)
 

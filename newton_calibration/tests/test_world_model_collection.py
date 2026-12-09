@@ -9,10 +9,7 @@
 from __future__ import annotations
 
 import importlib.util
-import json
-import tempfile
 import unittest
-from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -197,87 +194,11 @@ class TestWorldModelCollection(unittest.TestCase):
 
 @unittest.skipUnless(importlib.util.find_spec("torch"), "optional Torch adapters")
 class TestWorldModelCollectionAdapters(unittest.TestCase):
-    def test_franka_adapter_uses_shared_generation_and_preserves_terminal_fine_state(self):
-        """Write complete 2 ms prefixes and held actions through the Franka adapter."""
-        from examples.franka_wm_calibration import collection, protocol
-        from examples.franka_wm_calibration.params import JOINTS, NB, NJ, Ideal
-
-        ideal = Ideal(
-            mass=np.ones(NB),
-            com=np.zeros((NB, 3)),
-            diag=np.full((NB, 3), 0.1),
-            quat=np.tile([1.0, 0.0, 0.0, 0.0], (NB, 1)),
-            armature=np.full(NJ, 0.1),
-            effort=np.full(NJ, 100.0),
-            kd=np.full(NJ, 4.0),
-            joints=list(JOINTS),
-        )
-
-        class Sim:
-            def __init__(self, num_envs, **kwargs):
-                self.ideal = ideal
-                self.num_envs = num_envs
-                self.state = np.zeros((num_envs, 14), dtype=np.float32)
-                self.controls = 0
-
-            def set_theta(self, theta):
-                pass
-
-            def reset(self):
-                self.state[:] = 0
-                self.controls = 0
-
-            def get_state(self):
-                return self.state.copy()
-
-            def step(self, action, *, return_fine=False):
-                fine = np.repeat(self.state[:, None], 10, axis=1)
-                fine[:, :, 0] = self.controls * 10 + np.arange(1, 11, dtype=np.float32)
-                self.controls += 1
-                self.state[:] = fine[:, -1]
-                return self.state.copy(), fine
-
-            def failed(self):
-                return np.array([self.controls == 1, False][: self.num_envs], dtype=bool)
-
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            prepared = root / "prepared"
-            protocol.prepare(
-                ideal,
-                prepared,
-                smoke=True,
-                options={
-                    "wm_train_configs": 1,
-                    "wm_dev_configs": 1,
-                    "wm_episodes_per_config": 1,
-                    "target_configs": 1,
-                    "target_fit_episodes": 1,
-                    "target_heldout_episodes": 1,
-                    "duration_s": 0.04,
-                },
-            )
-            with (
-                patch("examples.franka_wm_calibration.sim.FrankaSim", Sim),
-                patch.object(collection, "collect_world_model_data", wraps=collect_world_model_data) as shared,
-            ):
-                collection.collect(
-                    protocol=prepared, ideal=ideal, kind="target", out=root / "target", num_envs=2, smoke=True
-                )
-            shared.assert_called_once()
-            records = json.loads((root / "target/manifest.json").read_text())["episodes"]
-            self.assertEqual([row["steps"] for row in records], [10, 20])
-            self.assertEqual([row["failed"] for row in records], [True, False])
-            for record in records:
-                steps = record["steps"]
-                states = np.load(root / "target" / record["states"], allow_pickle=False)
-                np.testing.assert_array_equal(states[: steps + 1, 0], np.arange(steps + 1))
-
-    def test_g1_adapter_preserves_reset_callback_and_policy_order(self):
-        """Keep G1 reset ordering and every terminal physics state in shared collection."""
+    def test_tracking_policy_fine_playback_preserves_reset_callback_and_policy_order(self):
+        """Keep reset ordering and every terminal physics state in shared collection."""
         import torch
 
-        from examples.g1_wm_calibration.simulation import rollout
+        from examples.wm_calibration import sim_isaaclab
 
         events, capture = [], SimpleNamespace(latest={"s": torch.zeros((2, 71))})
         robot_data = SimpleNamespace(
@@ -297,7 +218,7 @@ class TestWorldModelCollectionAdapters(unittest.TestCase):
             origins=torch.zeros((2, 3)),
             motion=SimpleNamespace(names=["short", "long"], clip_len=torch.tensor([1, 2])),
         )
-        scene = Scene(robot=SimpleNamespace(data=robot_data))
+        scene = Scene(robot=SimpleNamespace(data=robot_data, joint_names=[f"j{i}" for i in range(29)]))
         original_update = scene.update
         native = SimpleNamespace(
             command_manager=SimpleNamespace(get_term=lambda _: command),
@@ -306,7 +227,7 @@ class TestWorldModelCollectionAdapters(unittest.TestCase):
             device="cpu",
             physics_dt=0.002,
             step_dt=0.02,
-            cfg=SimpleNamespace(decimation=10, sim=SimpleNamespace(physics=SimpleNamespace(num_substeps=1))),
+            cfg=SimpleNamespace(decimation=10),
             scene=scene,
         )
 
@@ -333,8 +254,8 @@ class TestWorldModelCollectionAdapters(unittest.TestCase):
             events.append("policy")
             return torch.full((2, 29), events.count("policy"), dtype=torch.float32)
 
-        with patch.object(rollout, "collect_world_model_data", wraps=collect_world_model_data) as shared:
-            result = rollout.play_fine(Env(), native, policy)
+        with patch.object(sim_isaaclab, "collect_world_model_data", wraps=collect_world_model_data) as shared:
+            result = sim_isaaclab.play_tracking_fine(Env(), native, policy, offset=0, physics_dt=0.002, control_dt=0.02)
         shared.assert_called_once()
         self.assertEqual(events[:2], ["reset", "step"])
         self.assertEqual(events[12:15], ["reset", "policy", "step"])
@@ -342,7 +263,5 @@ class TestWorldModelCollectionAdapters(unittest.TestCase):
         self.assertEqual(events.count("physics"), 30)
         self.assertEqual(scene.update, original_update)
         self.assertEqual(result["length"].tolist(), [1, 2])
-        self.assertEqual(result["physics_step_trace"]["total_callback_count"], 20)
-        self.assertTrue(result["collection_trace"]["formal"])
         np.testing.assert_array_equal(result["states"][:, 0, 0], np.arange(21))
         np.testing.assert_array_equal(result["actions"][:, 0, 0], [1, 2])

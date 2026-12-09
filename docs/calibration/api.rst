@@ -39,9 +39,8 @@ API Reference
 Experimental world-model workflow
 ---------------------------------
 
-Every symbol in this domain module is experimental; its adapter contract
-may change without the normal deprecation period. See the
-:doc:`../world-model-calibration` guide.
+Every symbol in this domain module is experimental and may change without
+the normal deprecation period. See the :doc:`../world-model-calibration` guide.
 
 .. currentmodule:: newton_calibration.world_model
 
@@ -50,21 +49,22 @@ may change without the normal deprecation period. See the
    :nosignatures:
 
    EuclideanStateSpace
+   FloatingBaseStateSpace
    StateSpace
-   attach_profile
+   USDParameterSpec
    collect_world_model_data
+   compute_loss_stride
    create_world_model
    dense_world_model_loss
-   effective_profile
    evaluate_world_model
+   export_perturbed_usd
+   extract_usd_spec
    fit_world_model_normalizers
    fit_world_model_parameters
-   load_adapter
-   load_profile
-   profile_defaults
-   profile_identity
+   flatten_base_usd
+   read_usd_physical
+   resolve_usd_path
    run_world_model_training
-   runtime_options
-   validate_profile
+   triangle_ok
    world_model_evaluation_sets
    world_model_learning_rate

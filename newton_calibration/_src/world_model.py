@@ -14,6 +14,7 @@ initial parameter vector, and sampling/loss callbacks (or defaults to
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import platform
 import time
@@ -41,6 +42,11 @@ _DEFAULTS = {
     "steps": 800,
     "batch_size": 512,
     "window": 32,
+    "loss_stride": 1,
+    "loss_type": "l2",
+    "huber_delta": 2.0,
+    "grad_clip_norm": None,
+    "prior_weight": 1.0,
     "learning_rate": 0.01,
     "adam_betas": [0.9, 0.999],
     "adam_epsilon": 1e-8,
@@ -82,14 +88,25 @@ def _settings(overrides: Mapping[str, Any] | None) -> dict[str, Any]:
     if supplied.keys() - _DEFAULTS.keys():
         raise ValueError(f"unknown identification settings: {sorted(supplied.keys() - _DEFAULTS.keys())}")
     result = {**_DEFAULTS, **supplied}
-    for name in ("steps", "batch_size", "window", "eval_every"):
+    for name in ("steps", "batch_size", "window", "loss_stride", "eval_every"):
         if type(result[name]) is not int or result[name] < 1:
             raise ValueError(f"{name} must be a positive integer")
     if type(result["seed"]) is not int or result["seed"] < 0:
         raise ValueError("seed must be a nonnegative integer")
-    for name in ("learning_rate", "adam_epsilon"):
-        if not np.isfinite(result[name]) or result[name] <= 0:
+    for name in ("learning_rate", "adam_epsilon", "huber_delta"):
+        if isinstance(result[name], bool) or not np.isfinite(result[name]) or result[name] <= 0:
             raise ValueError(f"{name} must be positive and finite")
+    if result["loss_type"] not in ("l2", "huber"):
+        raise ValueError(f"loss_type must be 'l2' or 'huber', got {result['loss_type']!r}")
+    clip_val = result["grad_clip_norm"]
+    if clip_val is not None:
+        if isinstance(clip_val, bool) or not np.isfinite(clip_val) or clip_val <= 0:
+            raise ValueError("grad_clip_norm must be None or positive finite")
+        result["grad_clip_norm"] = float(clip_val)
+    pw = result["prior_weight"]
+    if isinstance(pw, bool) or not np.isfinite(pw) or pw < 0:
+        raise ValueError("prior_weight must be nonnegative and finite")
+    result["prior_weight"] = float(pw)
     betas = list(result["adam_betas"])
     if len(betas) != 2 or any(not np.isfinite(beta) or not 0 <= beta < 1 for beta in betas):
         raise ValueError("adam_betas must contain two finite values in [0, 1)")
@@ -114,11 +131,31 @@ class _Context:
         loss,
         sampler,
         start_mapper,
+        projector=None,
+        prior_mask: np.ndarray | None = None,
     ) -> None:
         self.model, self.data, self.fit = model, data, fit
         self.windows, self.device, self.settings = windows, str(device), settings
         self.loss = loss
         self.sampler, self.start_mapper = sampler, start_mapper
+        self.projector = projector
+        self.prior_mask = prior_mask
+        sig = inspect.signature(loss)
+        self.accepts_loss_type = "loss_type" in sig.parameters or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+        )
+
+    def loss_kwargs(self, *, grad: bool = False) -> dict[str, Any]:
+        kw: dict[str, Any] = {
+            "window": self.settings["window"],
+            "loss_stride": self.settings["loss_stride"],
+        }
+        if grad:
+            kw["grad"] = True
+        if self.accepts_loss_type:
+            kw["loss_type"] = self.settings["loss_type"]
+            kw["huber_delta"] = self.settings["huber_delta"]
+        return kw
 
     def sample(self, batch: int, window: int, rng):
         trajectories, starts = self.sampler(self.fit, batch, window, rng)
@@ -152,7 +189,7 @@ class _Context:
             self.windows[:, 1],
             candidate,
             self.device,
-            window=self.settings["window"],
+            **self.loss_kwargs(grad=False),
         )
         if not np.isfinite(value) or value < 0:
             raise FloatingPointError("invalid development loss")
@@ -279,6 +316,13 @@ class _WMAdam(Optimizer):
             raise RuntimeError("the fixed Adam protocol requires one unconsumed proposal")
         out, config, context = Path(self.output), self.settings, self.context
         initial_theta = self.theta.detach().cpu().numpy().astype("<f4")
+        initial_t = torch.as_tensor(initial_theta, dtype=torch.float32, device=context.device)
+        if context.prior_mask is not None:
+            prior_mask_t = torch.as_tensor(context.prior_mask, dtype=torch.float32, device=context.device)
+            has_prior = config["prior_weight"] > 0.0 and bool((prior_mask_t != 0).any())
+        else:
+            prior_mask_t = None
+            has_prior = False
         np.save(out / "theta_initial.npy", initial_theta)
         initial = context.evaluate(initial_theta)
         best, best_iteration = initial, 0
@@ -301,8 +345,7 @@ class _WMAdam(Optimizer):
                 starts,
                 self.theta,
                 context.device,
-                window=config["window"],
-                grad=True,
+                **context.loss_kwargs(grad=True),
             )
             if not np.isfinite(loss) or self.theta.grad is None or not bool(torch.isfinite(self.theta.grad).all()):
                 raise FloatingPointError("invalid dense training loss or theta gradient")
@@ -335,9 +378,19 @@ class _WMAdam(Optimizer):
             tick = time.perf_counter()
             self.adam.zero_grad(set_to_none=True)
             loss = backward(trajectories, starts)
+            if has_prior and prior_mask_t is not None:
+                self.theta.grad.add_(config["prior_weight"] * prior_mask_t * (self.theta.detach() - initial_t))
+            if config["grad_clip_norm"] is not None:
+                torch.nn.utils.clip_grad_norm_([self.theta], config["grad_clip_norm"])
             self.adam.step()
             with torch.no_grad():
                 self.theta.clamp_(-1, 1)
+                if context.projector is not None:
+                    projected = np.asarray(
+                        context.projector(self.theta.detach().cpu().numpy()),
+                        dtype="<f4",
+                    )
+                    self.theta.copy_(torch.as_tensor(projected, dtype=torch.float32, device=self.theta.device))
             _synchronize(context.device)
             training_seconds += time.perf_counter() - tick
             self.completed_updates = iteration
@@ -504,6 +557,13 @@ def fit_world_model_parameters(
     key = hashlib.sha256(json.dumps(effective, sort_keys=True).encode()).hexdigest()
     if key in _CONTEXTS:
         raise RuntimeError("duplicate concurrent identification output")
+    prior_mask_raw = case.get("prior_mask")
+    prior_mask_arr = None
+    if prior_mask_raw is not None:
+        prior_mask_arr = np.asarray(prior_mask_raw, dtype="<f4")
+        if prior_mask_arr.shape != (dimensions["parameter_dim"],) or not np.isfinite(prior_mask_arr).all():
+            raise ValueError("prior_mask must be a finite 1D vector matching parameter_dim")
+
     _CONTEXTS[key] = _Context(
         frozen_model,
         dataset,
@@ -514,6 +574,8 @@ def fit_world_model_parameters(
         loss=loss_fn,
         sampler=case["sample"],
         start_mapper=start_mapper,
+        projector=case.get("project_theta"),
+        prior_mask=prior_mask_arr,
     )
     parameters = Parameters(
         [Parameter(f"theta_{index:03d}", (-1.0, 1.0), float(value)) for index, value in enumerate(initial)]
@@ -639,8 +701,12 @@ def fit_world_model_parameters(
             "loss_uses_sensor_observables_only": sensor_only,
             "is_end_to_end_sensor_only": sensor_only and not uses_privileged,
             "early_stopping": False,
-            "gradient_clipping": False,
-            "prior": "none",
+            "gradient_clipping": config["grad_clip_norm"] is not None,
+            "prior": (
+                "l2_to_initial"
+                if config["prior_weight"] > 0.0 and prior_mask_arr is not None and bool(np.any(prior_mask_arr != 0))
+                else "none"
+            ),
             "noise": "clean",
             "versions": {"python": platform.python_version(), "numpy": np.__version__, "torch": torch.__version__},
         }

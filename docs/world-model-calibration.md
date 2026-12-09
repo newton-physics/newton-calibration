@@ -5,126 +5,71 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # World-model calibration
 
-The experimental `newton_calibration.world_model` module provides a
-system-agnostic world-model calibration layer:
+The experimental `newton_calibration.world_model` module provides a robot-agnostic world-model system identification library:
 
-- `StateSpace` and `EuclideanStateSpace`: state geometry, increment algebra, and
-  observation residuals for any dynamical system;
-- `create_world_model`: parameter-conditioned ParallelNeRD constructor with
-  running input/output normalizers and error floors;
-- `collect_world_model_data`: bounded fine-step transition collector;
-- `fit_world_model_normalizers`, `world_model_evaluation_sets`,
-  `evaluate_world_model`, and `run_world_model_training`: shared WM learning;
-- `dense_world_model_loss` and `fit_world_model_parameters`: frozen-WM
-  parameter identification integrated into the common `Tuning` lifecycle;
-- `load_profile`, `validate_profile`, and `load_adapter`: versioned JSON
-  configuration and registry-free adapter loading.
+- `StateSpace`, `EuclideanStateSpace`, and `FloatingBaseStateSpace`: generic state geometry and observation objectives (L2 or Huber) for fixed-base or floating-base articulated systems;
+- `create_world_model`: parameter-conditioned `FlashNeRD` constructor (parallel multi-query sliding-window attention + SwiGLU `BackboneFlash`, optional differentiable ground-plane sphere contact probes, and FP64-accumulated running normalizers);
+- `USDParameterSpec`, `extract_usd_spec`, `flatten_base_usd`, `export_perturbed_usd`, and `read_usd_physical`: generic USD parameter reading, realizable perturbation sampling, and standalone `.usd` export;
+- `collect_world_model_data`, `fit_world_model_normalizers`, `world_model_evaluation_sets`, `evaluate_world_model`, and `run_world_model_training`: trajectory collection and `FlashNeRD` learning (noisy one-step L1 + `Muon/AdamW` + cosine annealing, single- or multi-GPU `torchrun`);
+- `compute_loss_stride`, `dense_world_model_loss`, and `fit_world_model_parameters`: frozen-WM parameter identification with causal attention history warm-up, Huber residual scoring, optional inertial prior shrinkage, and automatic `data_dt / model_dt` loss striding inside `Tuning.run()`.
 
-The shared module does not import any example, robot morphology, or simulator.
-Two bundled examples plug into this interface: **G1** (floating-base SE(3)
-humanoid) and **Franka FR3** (fixed-base 7-axis arm).
+## Five-step USD workflow
 
-```mermaid
-flowchart TD
-    Config[JSON system profile] --> Profile[Shared profile loader]
-    Profile --> Adapter[Configured adapter module]
-    Adapter --> G1[G1 example]
-    Adapter --> Franka[Franka FR3 example]
-    Adapter --> Other[Any dynamical system adapter]
-    G1 --> Space[StateSpace + ConditionalWorldModel]
-    Franka --> Space
-    Other --> Space
-    Space --> Learning[Shared world-model training]
-    Learning --> Identification[Shared frozen-WM parameter identification]
-    Identification --> Candidate[Last-update parameter candidate]
-    Candidate --> Replay[Adapter-owned physical evaluation]
+`examples/wm_calibration/` implements a clean, five-script pipeline shared by both bundled examples (**Franka** and **G1**):
+
+```text
+examples/wm_calibration/
+  error.yaml             # Shared physical parameter error bounds & sampling settings
+  generate_cfgs.py       # 1. Base USD + error.yaml -> 5 real_cfgs/*.usd & 1024(+64) rand_cfgs/*.usd
+  generate_datasets.py   # 2. Isaac Lab (Newton, 500 Hz physics) -> 50 Hz datasets/wm/ & datasets/sysid/r0..r4/
+  train_wm.py            # 3. Train 50 Hz FlashNeRD (Muon + LossOneStep) -> models/<run>/world_model.pt
+  sysID.py               # 4. Frozen FlashNeRD + Huber -> outputs/<out>.usd
+  evaluate.py            # 5. Read outputs/<out>.usd -> Isaac Lab + Newton eval (4 trajectories) -> outputs/<out>.md
+  franka/cfgs/sim_cfgs.yaml
+  g1/cfgs/sim_cfgs.yaml
 ```
 
-## Switch examples
+All concrete numerical parameters live in the shared `examples/wm_calibration/error.yaml` and per-robot `cfgs/sim_cfgs.yaml`, and can be overridden via CLI flags. See the [full step-by-step README](../examples/wm_calibration/README.md) for all CLI options, multi-GPU training, and smoke-test commands.
 
-Run from a repository checkout; `--config` selects the example and its workspace:
+## Step-by-step commands (Franka example)
+
+For G1, replace `franka` with `g1` after populating `examples/wm_calibration/g1/assets/` (already referenced by `examples/wm_calibration/g1/cfgs/sim_cfgs.yaml`):
 
 ```bash
-uv run -m examples.wm_calibration.run run \
-  --config examples/wm_calibration/configs/g1.json --dry-run
-uv run -m examples.wm_calibration.run run \
-  --config examples/wm_calibration/configs/franka.json --dry-run
+# Step 1: generate standalone ideal, 5 real target, and 1024(+64) randomized WM USDs
+python -m examples.wm_calibration.generate_cfgs \
+  --config examples/wm_calibration/franka/cfgs/sim_cfgs.yaml \
+  --overwrite
+
+# Step 2: simulate WM training and SysID target datasets in Isaac Lab + Newton (2 ms physics, 50 Hz recording)
+python -m examples.wm_calibration.generate_datasets \
+  --config examples/wm_calibration/franka/cfgs/sim_cfgs.yaml \
+  --split all \
+  --device cuda:0
+
+# Step 3: train the 50 Hz FlashNeRD world model (30,000 updates; or launch with torchrun --nproc_per_node=8)
+python -m examples.wm_calibration.train_wm \
+  --config examples/wm_calibration/franka/cfgs/sim_cfgs.yaml \
+  --name franka_50hz \
+  --device cuda:0
+
+# Step 4: identify target parameters with frozen FlashNeRD + Huber Adam
+python -m examples.wm_calibration.sysID \
+  --config examples/wm_calibration/franka/cfgs/sim_cfgs.yaml \
+  --model examples/wm_calibration/franka/models/franka_50hz \
+  --target 0 \
+  --output examples/wm_calibration/franka/outputs/franka_r0.usd \
+  --device cuda:0
+
+# Step 5: evaluate the calibrated USD in Isaac Lab + Newton physics
+python -m examples.wm_calibration.evaluate \
+  --config examples/wm_calibration/franka/cfgs/sim_cfgs.yaml \
+  --usd examples/wm_calibration/franka/outputs/franka_r0.usd \
+  --target 0 \
+  --output examples/wm_calibration/franka/outputs/franka_r0_eval.md \
+  --device cuda:0
 ```
 
-Dry runs print the selected-runtime commands without creating files or starting
-child processes. To execute a stage, pass `--runtime-python` for the scientific
-environment, supply the example's input paths, and remove `--dry-run`. `run`
-reuses a frozen model (`check`, optional `import-data`, `prepare`, `identify`,
-`evaluate`, `report`). Fresh collection and training are explicit stages:
+## Evaluation
 
-```bash
-PROFILE=examples/wm_calibration/configs/franka.json
-WM_RUNTIME_PYTHON=/path/to/runtime/.venv/bin/python
-for stage in check probe configs collect-target collect-wm train-wm prepare identify evaluate report; do
-  uv run -m examples.wm_calibration.run "$stage" \
-    --config "$PROFILE" --runtime-python "$WM_RUNTIME_PYTHON"
-done
-```
-
-See the [G1 instructions](../examples/g1_wm_calibration/README.md) and
-[Franka instructions](../examples/franka_wm_calibration/README.md) for assets
-and environment requirements.
-
-Both bundled profiles share the same numerical recipe:
-
-| Setting | G1 and Franka |
-| --- | --- |
-| Physics and recording | 2 ms / 500 Hz |
-| Controller | 20 ms / 50 Hz; ten fine steps per action |
-| SysID | Ideal → 800 Adam updates; W32, B512, lr 0.01, seed 0 |
-| WM training | W32, B2048, Adam 2e−4, 30,000 continuous updates (`fixed_steps: true`), eval 1,000 |
-| WM execution | Single Adam state; constant learning rate; grad clip 1; floor scale 0.1; 4 prefetch workers |
-| Evaluation | First 100 of 256 controls for open replay; three closed-loop rotations |
-
-System-specific details live strictly in each example:
-
-- **G1** (`examples/g1_wm_calibration`): floating-base 29-joint humanoid
-  (`state_dim=71`, `action_dim=29`, `parameter_dim=326`). Subclasses
-  `StateSpace` (`G1StateSpace`) for SE(3) root-invariant features, SO(3)
-  increments, and a 61-channel onboard sensor loss (pelvis body gyro, joint
-  positions, joint velocities) divided by 70.
-- **Franka FR3** (`examples/franka_wm_calibration`): fixed-base 7-joint arm
-  with welded fingers (`state_dim=14`, `action_dim=7`, `parameter_dim=77`).
-  Uses `EuclideanStateSpace(14)` directly with all 14 encoder position/velocity
-  channels supervised and onboard-observable, driven by frozen multisine
-  targets and an internal joint PD controller (no external policy required).
-
-## Configuration and provenance
-
-A JSON profile declares `schema_version`, `adapter`, `system` (`name`,
-`state_dim`, `action_dim`, `parameter_dim`, and optional `observation_channels`
-/ `loss_denominator`), `timing`, `identification`, `world_model`, `paths`,
-`runtime`, and optional example-owned `dataset`, `evaluation`, and
-`adapter_options`. No robot-specific fields (such as joint counts or motion
-clip lists) are required by the core schema.
-
-Precedence is common defaults → adapter defaults → JSON values → explicit CLI
-options. Paths in JSON resolve relative to the config file; explicit CLI paths
-resolve from the caller's working directory while preserving virtualenv Python
-symlinks.
-
-## Add another system
-
-1. Choose `EuclideanStateSpace(state_dim, error_floor=...)` for vector/fixed-base
-   systems, or subclass `StateSpace` for Lie-group or partial-observation geometry.
-2. Construct the model with `create_world_model(state_space, action_dim=..., parameter_dim=...)`.
-3. Collect fine-step transitions via `collect_world_model_data(...)`, fit normalizers
-   via `fit_world_model_normalizers(...)`, and train via `run_world_model_training(...)`.
-4. Fit unknown parameters via `fit_world_model_parameters(case, out, profile=...)`
-   using the default `dense_world_model_loss` (or a custom loss callback) and a
-   `sample(fit, batch, window, rng)` callback.
-5. Optionally expose a workflow adapter (`validate_profile`, `commands`, `execute`)
-   and point a JSON file's `adapter` field to it—no registry edit is needed.
-
-## Outcome and verification
-
-Parameter identification runs inside the common `Tuning.run()` lifecycle.
-Sensitivity and identifiability are explicitly recorded as `not_assessed`, so
-the framework outcome remains `inconclusive` and no accepted asset is published
-automatically. `theta_last.npy` is exported as the physical-evaluation
-candidate.
+`evaluate.py` reads physical parameters directly from the calibrated `.usd` output and evaluates open- and closed-loop tracking on the 4 held-out trajectories in Isaac Lab + Newton physics. Results are written as a Markdown report to `outputs/<name>.md` (with companion JSON at `outputs/<name>.json`).
