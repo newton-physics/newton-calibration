@@ -33,6 +33,17 @@ from .template import Template
 from .validator import Validator
 
 
+def _optimizer_config(optimizer: Optimizer) -> dict[str, Any]:
+    """Represent injected callables by qualified name in the run configuration hash."""
+    config = vars(optimizer).copy()
+    for key, value in config.items():
+        if callable(value):
+            module = getattr(value, "__module__", type(value).__module__)
+            name = getattr(value, "__qualname__", type(value).__qualname__)
+            config[key] = {"callable": f"{module}.{name}"}
+    return config
+
+
 class WorkStopped(Exception):
     def __init__(self, reason: str) -> None:
         super().__init__(reason)
@@ -292,7 +303,7 @@ class Tuning:
                 "parameters": self.parameters.snapshot(),
                 "decision": self.decision,
                 "optimizer": type(self.optimizer).__name__,
-                "optimizer_config": vars(self.optimizer),
+                "optimizer_config": _optimizer_config(self.optimizer),
                 "analysis": [
                     self.analysis_step,
                     self.rank_tolerance,

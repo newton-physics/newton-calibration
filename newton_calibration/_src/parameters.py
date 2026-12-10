@@ -166,6 +166,15 @@ class Parameters:
         z = self._low + values * (self._high - self._low)
         return self.from_normalized(self._origin + z @ self._basis.T)
 
+    def decode_jacobian(self, values: ArrayLike) -> np.ndarray:
+        """Derivative of ``decode`` at one search point, shaped [physical parameters, search dimensions]."""
+        values = np.asarray(values, dtype=np.float64)
+        if values.shape != (self.dimension,):
+            raise ValueError("decode_jacobian needs one search point")
+        scale = self._limits[:, 1] - self._limits[:, 0]
+        scale[self._log] *= self.decode(values)[self._log]
+        return scale[:, None] * self._basis * (self._high - self._low)
+
     def check_bounds(self, values: ArrayLike) -> np.ndarray:
         """Boolean validity of each physical row against finiteness and bounds.
         A single 1-D row gives a NumPy boolean scalar."""

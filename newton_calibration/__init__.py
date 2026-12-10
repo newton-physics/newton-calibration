@@ -8,7 +8,7 @@ from ._src.data import BatchResult, DecisionResult, Episode, RunState, Trace, Tr
 from ._src.decision import Decision
 from ._src.evaluator import Evaluator
 from ._src.evidence import Evidence, Experiment
-from ._src.optimizer import CMAES, GridSearch, Optimizer
+from ._src.optimizer import CMAES, GridSearch, LevenbergMarquardt, Optimizer
 from ._src.parameters import Parameter, Parameters
 from ._src.play import Play
 from ._src.rollout import Rollout
@@ -29,6 +29,7 @@ __all__ = [
     "Evidence",
     "Experiment",
     "GridSearch",
+    "LevenbergMarquardt",
     "Optimizer",
     "Parameter",
     "Parameters",

@@ -25,8 +25,8 @@ Run these commands from the repository root. On Windows, activate `.venv\Scripts
 
 | Extra | Purpose |
 |---|---|
-| no extra | NumPy, GridSearch, headless scoring and USDA export |
-| newton | Tested Newton revision and Warp version for the box friction example |
+| no extra | NumPy, GridSearch, LevenbergMarquardt, headless scoring and USDA export |
+| newton | Tested Newton revision and Warp version for the box friction example and optional Featherstone tests |
 | cma | CMA-ES optimizer |
 | gl | Pyglet playback of saved traces |
 | dev | Ruff, pre-commit and package build tools |
@@ -42,7 +42,9 @@ newton-calibration demo --case oscillator --optimizer cma_es --capacity 4 --work
 newton-calibration inspect workspace/oscillator/<run-id>
 ```
 
-Replace `<run-id>` with the created UTC timestamp/random-suffix directory. Sliding fits friction; the oscillator fits stiffness and damping against independently calculated analytical observations.
+Replace `<run-id>` with the created UTC timestamp/random-suffix directory. Sliding fits friction; the oscillator fits stiffness and damping against independently calculated analytical observations. `--optimizer lm` runs either case with `LevenbergMarquardt`; on the oscillator it reaches the target with 18 training candidates where CMA-ES uses 136.
+
+For a custom least-squares fit, `LevenbergMarquardt()` uses batched finite differences. Set `num_damping_candidates` to choose the step batch size independently. A differentiable model can supply a function with `LevenbergMarquardt(jacobian=fn)`. See the [Jacobian contract](integration-guide.md#optimizer-gridsearch-cmaes-and-levenbergmarquardt-propose-candidates).
 
 The workspace root is reusable. Every new Tuning instance allocates a new run directory and leaves earlier runs intact.
 
@@ -58,7 +60,7 @@ supported core API:
 | Lifecycle and result | `Tuning`, `TuningResult`, `RunState` |
 | Evidence and observations | `Evidence`, `Experiment`, `Trace`, `Episode` |
 | Simulation | `Asset`, `Environment`, `BatchEnvironment`, `SimulationError`, `Template`, `Rollout` |
-| Search and evaluation | `Parameter`, `Parameters`, `Optimizer`, `GridSearch`, `CMAES`, `Evaluator`, `TrialBatch`, `BatchResult` |
+| Search and evaluation | `Parameter`, `Parameters`, `Optimizer`, `GridSearch`, `CMAES`, `LevenbergMarquardt`, `Evaluator`, `TrialBatch`, `BatchResult` |
 | Decisions and validation | `Decision`, `DecisionResult`, `Validator`, `Play` |
 
 For example, `from newton_calibration import Episode, Rollout` supplies the
@@ -102,7 +104,7 @@ The Newton XPBD example shows the full construction of an asset, environment, ev
 4. **Asset / Environment:** implement `Asset.create_environment(template, parameter_values, experiment_settings)`. Each environment owns its mutable simulator state. `applied_parameters` must read back actual simulator values, not echo input.
 5. **Environment.run(times, seed, deadline):** return a Trace aligned to the requested times. Values are `[T,D]`; optional positions are `[T,N,3]`. Use the template integration timestep and honor the monotonic-clock deadline. Raise SimulationError for candidate numerical failures; distinguish implementation errors.
 6. **Rollout / Evaluator:** choose capacity and backend readback tolerances. Keep episode identity and batch order intact. Custom evaluators must preserve losses, metrics, constraints, valid masks and residual-feature contracts.
-7. **Optimizer / Decision:** choose GridSearch or CMAES and set all-phase budgets. Decision alone authorizes continuation.
+7. **Optimizer / Decision:** choose GridSearch, CMAES or LevenbergMarquardt and set all-phase budgets. Decision alone authorizes continuation.
 8. **Validator / Play:** retest a reloaded frozen asset on training data and separate validation; save visual comparisons from recorded traces. Do not send validation scores back to the optimizer.
 9. Compose a Tuning and call its existing `run()` once.
 

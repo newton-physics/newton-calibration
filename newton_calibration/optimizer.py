@@ -3,6 +3,6 @@
 
 """Deprecated compatibility imports; import these objects from newton_calibration."""
 
-from ._src.optimizer import CMAES, GridSearch, Optimizer
+from ._src.optimizer import CMAES, GridSearch, LevenbergMarquardt, Optimizer
 
-__all__ = ["CMAES", "GridSearch", "Optimizer"]
+__all__ = ["CMAES", "GridSearch", "LevenbergMarquardt", "Optimizer"]
