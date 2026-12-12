@@ -32,7 +32,7 @@ Run qualification only within the authorized scope and budget. Record standalone
 
 ## Execution and presentation
 
-Asset must create fresh state and support export/reload. Read applied parameters from the bound model, not an echo of input values. Test A/B/A isolation, single versus batch consistency, stable trial/experiment/repeat identity, actual capacity and device behavior, failures, and cooperative deadlines.
+Asset must create fresh state and support export/reload. Read applied parameters from the bound model, not an echo of input values. Test A/B/A isolation, single versus batch consistency, stable trial/experiment/repeat identity, batch size, worker count and device behavior, failures, and cooperative deadlines.
 
 Play should consume saved trajectories with consistent coordinates and physical times. Current generic GL is an XY point/trajectory view; USD is point animation, not a complete asset renderer. Presentation does not affect optimizer feedback or acceptance.
 

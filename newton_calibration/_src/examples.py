@@ -19,7 +19,6 @@ from .. import (
     Asset,
     BatchEnvironment,
     Decision,
-    Environment,
     Evaluator,
     Evidence,
     Experiment,
@@ -34,6 +33,7 @@ from .. import (
     Tuning,
     Validator,
 )
+from ..backends import ThreadedBatchEnvironment
 
 
 def _trace(times: np.ndarray, values: ArrayLike) -> Trace:
@@ -43,13 +43,16 @@ def _trace(times: np.ndarray, values: ArrayLike) -> Trace:
     return Trace(times.copy(), values, positions)
 
 
-class OscillatorEnvironment(Environment):
-    def __init__(self, parameters: Mapping[str, float], dt: float, settings: Mapping[str, Any]) -> None:
-        self.applied_parameters = dict(parameters)
+class OscillatorEnvironment(ThreadedBatchEnvironment):
+    def __init__(
+        self, parameters: Sequence[Mapping[str, float]], dt: float, settings: Mapping[str, Any], *, workers: int = 1
+    ) -> None:
+        super().__init__(workers=workers)
+        self.applied_parameters = [dict(p) for p in parameters]
         self.dt, self.settings = dt, dict(settings)
 
-    def run(self, times: np.ndarray, *, seed: int, deadline: float | None) -> Trace:
-        p, s = self.applied_parameters, self.settings
+    def run_member(self, index: int, times: np.ndarray, *, seed: int, deadline: float | None) -> Trace:
+        p, s = self.applied_parameters[index], self.settings
         k, c, mass = p["stiffness"], p["damping"], p["mass"]
         force = s["force"]
         if s["mode"] == "static":
@@ -83,12 +86,20 @@ class OscillatorAsset(Asset):
     # Keep existing asset exports loadable after implementation moves.
     __module__ = "newton_calibration.examples"
 
-    def create_environment(
-        self, template: Template, parameter_values: Mapping[str, float], experiment_settings: Mapping[str, Any]
+    def create_batch_environment(
+        self,
+        template: Template,
+        parameter_values: Sequence[Mapping[str, float]],
+        experiment_settings: Mapping[str, Any],
     ) -> OscillatorEnvironment:
         if template.numeric_settings["integrator"] != "rk4":
             raise ValueError("OscillatorAsset supports the declared RK4 integrator")
-        return OscillatorEnvironment(parameter_values, template.numeric_settings["dt"], experiment_settings)
+        return OscillatorEnvironment(
+            parameter_values,
+            template.numeric_settings["dt"],
+            experiment_settings,
+            workers=self.config.get("workers", 1),
+        )
 
 
 class OscillatorBatchEnvironment(BatchEnvironment):
@@ -136,7 +147,7 @@ class OscillatorBatchEnvironment(BatchEnvironment):
 
 
 class BatchedOscillatorAsset(OscillatorAsset):
-    """OscillatorAsset that also simulates a whole batch in one environment."""
+    """Integrate the oscillator batch with vectorized NumPy operations."""
 
     __module__ = "newton_calibration.examples"
 
@@ -164,13 +175,17 @@ def oscillator_reference(times: np.ndarray, parameters: Mapping[str, float], set
     return values[:, None]
 
 
-class SlidingEnvironment(Environment):
-    def __init__(self, parameters: Mapping[str, float], dt: float, settings: Mapping[str, Any]) -> None:
-        self.applied_parameters = dict(parameters)
+class SlidingEnvironment(ThreadedBatchEnvironment):
+    def __init__(
+        self, parameters: Sequence[Mapping[str, float]], dt: float, settings: Mapping[str, Any], *, workers: int = 1
+    ) -> None:
+        super().__init__(workers=workers)
+        self.applied_parameters = [dict(p) for p in parameters]
         self.dt, self.settings = dt, dict(settings)
 
-    def run(self, times: np.ndarray, *, seed: int, deadline: float | None) -> Trace:
-        deceleration = self.applied_parameters["friction"] * self.applied_parameters["gravity"]
+    def run_member(self, index: int, times: np.ndarray, *, seed: int, deadline: float | None) -> Trace:
+        parameters = self.applied_parameters[index]
+        deceleration = parameters["friction"] * parameters["gravity"]
         speed = self.settings["initial_speed"]
         x, current = 0.0, 0.0
         values = []
@@ -191,12 +206,20 @@ class SlidingAsset(Asset):
     # Keep existing asset exports loadable after implementation moves.
     __module__ = "newton_calibration.examples"
 
-    def create_environment(
-        self, template: Template, parameter_values: Mapping[str, float], experiment_settings: Mapping[str, Any]
+    def create_batch_environment(
+        self,
+        template: Template,
+        parameter_values: Sequence[Mapping[str, float]],
+        experiment_settings: Mapping[str, Any],
     ) -> SlidingEnvironment:
         if template.numeric_settings["integrator"] != "event_trapezoid":
             raise ValueError("SlidingAsset requires event_trapezoid")
-        return SlidingEnvironment(parameter_values, template.numeric_settings["dt"], experiment_settings)
+        return SlidingEnvironment(
+            parameter_values,
+            template.numeric_settings["dt"],
+            experiment_settings,
+            workers=self.config.get("workers", 1),
+        )
 
 
 def make_tuning(
@@ -204,10 +227,11 @@ def make_tuning(
     workspace: str | os.PathLike[str] = "workspace",
     *,
     optimizer: str | None = None,
-    capacity: int = 4,
-    batched: bool = False,
+    workers: int | None = None,
     worlds: int | None = None,
 ) -> Tuning:
+    """Use vectorized oscillator or serial sliding by default. Set workers for CPU members."""
+    asset_config = {} if workers is None else {"workers": workers}
     if case == "oscillator":
         parameters = Parameters(
             [
@@ -215,8 +239,8 @@ def make_tuning(
                 Parameter("damping", (0.1, 1.3), 0.3, unit="N s/m"),
             ]
         )
-        asset_type = BatchedOscillatorAsset if batched else OscillatorAsset
-        asset = asset_type(parameters.as_dict(parameters.baseline))
+        asset_type = BatchedOscillatorAsset if workers is None else OscillatorAsset
+        asset = asset_type(parameters.as_dict(parameters.baseline), config=asset_config)
         fixed = {"mass": 1.0}
         truth = {**fixed, "stiffness": 5.0, "damping": 0.7}
         settings = {
@@ -255,10 +279,8 @@ def make_tuning(
             experiments.append(Experiment(name, name, oscillator_reference(times, truth, config), times, scale=0.05))
         numeric = {"dt": 0.02, "integrator": "rk4", "dtype": "float64"}
     elif case == "sliding":
-        if batched:
-            raise ValueError("the sliding example has no batched asset")
         parameters = Parameters([Parameter("friction", (0.05, 0.65), 0.15)])
-        asset = SlidingAsset(parameters.as_dict(parameters.baseline))
+        asset = SlidingAsset(parameters.as_dict(parameters.baseline), config=asset_config)
         fixed = {"gravity": 9.81}
         settings = {
             "slow": {"initial_speed": 1.2, "seed": 1},
@@ -295,7 +317,7 @@ def make_tuning(
         asset=asset,
         evaluator=Evaluator(max_normalized_error=2.0),
         parameters=parameters,
-        rollout=Rollout(capacity, worlds=worlds),
+        rollout=Rollout(worlds=worlds),
         optimizer=strategy,
         decision=Decision(
             max_trials=2000 if optimizer == "grid" else 400,

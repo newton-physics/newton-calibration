@@ -13,16 +13,13 @@ import numpy as np
 import warp as wp
 from scipy.spatial.transform import Rotation
 
-from newton_calibration import Asset, Environment, SimulationError, Trace
+from newton_calibration import SimulationError, Trace
+
+from ..batch import PackedCableAsset
 
 
-class CableAsset(Asset):
-    def create_environment(self, template, parameter_values, experiment_settings):
-        return CableEnvironment(template, parameter_values, experiment_settings, self.config)
-
-
-class CableEnvironment(Environment):
-    def __init__(self, template, parameters, experiment, config, *, build_only=False):
+class CablePart:
+    def __init__(self, template, parameters, experiment, config):
         self.template, self.settings = template, dict(experiment)
         self.parameters = dict(parameters)
         numeric, discrete = template.numeric_settings, template.discretization
@@ -156,8 +153,6 @@ class CableEnvironment(Environment):
             self.builder = builder
             self.bodies = np.asarray(bodies, dtype=int)
             self.joints = np.asarray(joints, dtype=int)
-            if not build_only:
-                self._initialize(builder, [self])
 
     def _initialize(self, builder, parts):
         self.parts = parts
@@ -291,12 +286,6 @@ class CableEnvironment(Environment):
         curve = CubicSpline(np.linspace(0, self.length, self.n + 1), nodes, axis=0)
         return curve(self.samples), nodes
 
-    def run(self, times, *, seed, deadline):
-        result = self.run_batch(times, seed=seed, deadline=deadline)[0]
-        if isinstance(result, SimulationError):
-            raise result
-        return result
-
     def run_batch(self, times, *, seed, deadline):
         current = 0.0
         output = [[] for _ in self.parts]
@@ -350,3 +339,7 @@ class CableEnvironment(Environment):
                 )
             )
         return traces
+
+
+class CableAsset(PackedCableAsset):
+    part_type = CablePart

@@ -18,7 +18,7 @@ class TestPublicAPI(TempPathTestCase):
     def test_core_exports_and_compatibility_imports(self):
         """Keep core imports stable and expose Episode for custom rollouts."""
         exports = {
-            "asset": ("Asset", "BatchEnvironment", "Environment", "SimulationError"),
+            "asset": ("Asset", "BatchEnvironment", "SimulationError"),
             "data": ("BatchResult", "DecisionResult", "Episode", "RunState", "Trace", "TrialBatch", "TuningResult"),
             "decision": ("Decision",),
             "evaluator": ("Evaluator",),
@@ -57,8 +57,10 @@ class BlockOptional(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, BlockOptional())
 import newton_calibration
+from newton_calibration.backends import ThreadedBatchEnvironment
 from newton_calibration.examples import make_tuning
 from newton_calibration.migrate_asset import migrate_asset
+assert issubclass(ThreadedBatchEnvironment, newton_calibration.BatchEnvironment)
 for name in newton_calibration.__all__:
     assert getattr(newton_calibration, name) is not None
 """

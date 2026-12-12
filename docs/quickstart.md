@@ -25,7 +25,7 @@ The example runs Newton on the CPU with float32 state. NumPy generates the analy
 python -m examples.box_friction_calibration.run --workspace workspace/newton-sliding
 ```
 
-`SlidingAsset` builds a box and a horizontal ground plane. `SlidingEnvironment` detects contacts with `CollisionPipeline`, advances the model with `SolverXPBD.step()`, and reads the box’s X position from `State.body_q`. `GridSearch` selects candidate friction coefficients for those simulations.
+`SlidingAsset` builds a `SlidingEnvironment` with one `SlidingBox` per candidate. Each box has its own ground plane. `SlidingBox` detects contacts with `CollisionPipeline`, advances the model with `SolverXPBD.step()`, and reads the box’s X position from `State.body_q`. `GridSearch` selects candidate friction coefficients for those simulations.
 
 The box measures 0.2 × 0.2 × 0.1 m and has density 1000 kg/m³. It starts level on the plane with an initial velocity along X. The reference trajectories use friction `0.35`, with initial speeds 1.2 and 2.1 m/s for fitting and 1.7 m/s for validation. Both contacting shapes receive the same `mu`, which represents the pair’s friction coefficient under this XPBD configuration.
 
@@ -73,8 +73,8 @@ from newton.solvers import SolverXPBD
 
 from newton_calibration import (
     Asset,
+    BatchEnvironment,
     Decision,
-    Environment,
     Evaluator,
     Evidence,
     Experiment,
@@ -90,7 +90,7 @@ from newton_calibration import (
 )
 
 
-class SlidingEnvironment(Environment):
+class SlidingBox:
     """Simulate a box on a horizontal plane and observe its center position [m]."""
 
     def __init__(self, parameters, numeric_settings, initial_speed, config):
@@ -144,10 +144,21 @@ class SlidingEnvironment(Environment):
         return Trace(times.copy(), positions[:, :, 0].copy(), positions)
 
 
+class SlidingEnvironment(BatchEnvironment):
+    """Step the independent XPBD models serially on the calling thread."""
+
+    def __init__(self, parameter_values, settings, initial_speed, config):
+        self.boxes = [SlidingBox(p, settings, initial_speed, config) for p in parameter_values]
+        self.applied_parameters = [box.applied_parameters for box in self.boxes]
+
+    def run(self, times, *, seed, deadline):
+        return [box.run(times, seed=seed, deadline=deadline) for box in self.boxes]
+
+
 class SlidingAsset(Asset):
     """Construct a fresh Newton model for each candidate and experiment."""
 
-    def create_environment(self, template, parameter_values, experiment_settings):
+    def create_batch_environment(self, template, parameter_values, experiment_settings):
         settings = template.numeric_settings
         if settings["solver"] != "SolverXPBD" or settings["dtype"] != "float32":
             raise ValueError("SlidingAsset requires SolverXPBD with float32 state")
@@ -215,7 +226,7 @@ tuning = Tuning(
     asset=asset,
     evaluator=Evaluator(loss="squared_error", max_normalized_error=2.0),
     parameters=parameters,
-    rollout=Rollout(capacity=1, parameter_rtol=1e-6),
+    rollout=Rollout(worlds=1, parameter_rtol=1e-6),
     optimizer=GridSearch(levels=41, batch_size=8),
     decision=Decision(
         max_trials=41,
@@ -241,40 +252,42 @@ The reference assumes constant Coulomb deceleration until stopping. Newton compu
 
 `precision_tolerance` is expressed in evaluator feature units. With two equally weighted training traces, 41 samples per trace, and a 0.03 m scale, the expression above maps to a maximum position change of 1.5 mm. The validator permits 3 mm RMSE and 5 mm maximum error for each checked experiment. The stopping target is a normalized mean squared error of `0.005`. These choices belong to this synthetic example.
 
-`Rollout` uses one worker and a readback relative tolerance of `1e-6` for Newton’s float32 parameter arrays. `Template` fixes gravity, initial speeds, and solver settings during parameter search. All numerical refinements retain the candidate’s physical parameters.
+`Rollout` uses one candidate per chunk and a readback relative tolerance of `1e-6` for Newton’s float32 parameter arrays. `Template` fixes gravity, initial speeds, and solver settings during parameter search. All numerical refinements retain the candidate’s physical parameters.
 
 Each `Tuning` instance runs once. Construct fresh members and a fresh `Tuning` when changing the evidence, model, numerical settings, or search definition. Its `run()` method performs preparation and the subsequent stages. [Lifecycle reference](integration-guide.md#lifecycle-and-analysis-scope)
 
-## Replace single env rollout with multi env rollout
+## Configure batch execution
 
-The default example uses single-environment execution with `Rollout(capacity=1)`. `GridSearch(batch_size=8)` supplies candidate parameters, and one worker executes each candidate and experiment in a fresh `SlidingEnvironment`. This optional section shows how to replace that execution setup with multiple environments, using worker threads or a simulator's batch implementation.
+`GridSearch(batch_size=8)` proposes up to eight candidates per search step. `Rollout(worlds=1)` sends them to the backend one at a time. Every call to `SlidingAsset.create_batch_environment()` receives a sequence of parameter dictionaries for one experiment and repeat.
 
-### Run independent CPU environments
+### Run independent CPU models
 
-Create the rollout below and pass it as `rollout=rollout` when constructing a fresh `Tuning` from the full assembly above.
+The XPBD example steps its models serially on the calling thread. Raising `worlds` builds more models per chunk and increases memory use. It does not enable multithreading. Keep this adapter serial because concurrent Warp calls can fail during kernel preparation.
 
-```python
-rollout = Rollout(capacity=4, parameter_rtol=1e-6)
+For simulators that support concurrent execution, `newton_calibration.backends.ThreadedBatchEnvironment` can run members on CPU threads. The synthetic sliding demo uses this backend with separate state for each member. The following command groups up to four candidates and runs up to two concurrently.
+
+```bash
+newton-calibration demo --case sliding --worlds 4 --workers 2
 ```
 
-With the example's CPU template and `SlidingAsset`, this schedules up to four independent episodes on worker threads. Each episode constructs its own Newton model, solver, collision pipeline, and state. The actual throughput depends on model construction, Python scheduling, and simulation cost. Compare the resulting traces and scores with the one-worker run.
+A single worker or a single candidate runs without a thread pool. Check state isolation and measure runtime with your simulator before increasing the worker count.
 
 ### Implement a Newton batch environment
 
-For GPU execution across several candidates, import `BatchEnvironment` from `newton_calibration`, implement a subclass, and connect it through `Asset.create_batch_environment()`. The bundled sliding adapter supplies `create_environment()` for individual episodes. The batch path below describes the additional adapter implementation needed for Newton multi-world execution.
+For GPU execution across several candidates, implement a `BatchEnvironment` subclass and return it from the same batch factory. The following steps describe a Newton multi-world extension to the CPU example.
 
 A batch environment receives several complete parameter dictionaries for one experiment and repeat. In this example, the worlds share the experiment's initial speed and observation times, while each world receives its candidate's friction coefficient. Implement the following operations in a `SlidingBatchEnvironment` subclass.
 
 1. Build one Newton world per candidate using `ModelBuilder.begin_world()` and `end_world()`. Add both the box and its ground plane inside that world, and apply the candidate's friction to both shapes. Retain the mapping from candidate order to the final model's body, shape, and world indices. The per-world ground supplies the matching friction coefficient for each candidate.
 2. Finalize the combined model on the device selected by `Template.numeric_settings`, such as `cuda:0`. Create a solver, collision pipeline, and state pair for the combined model, and initialize every box with the experiment's initial speed.
 3. Expose `applied_parameters` as one mapping per candidate, reading friction and gravity from the corresponding model arrays.
-4. In `run(times, *, seed, deadline)`, advance the combined state with the same timestep and XPBD iteration settings as the single-environment case. At each step, clear forces, detect contacts, call `SolverXPBD.step()`, and swap the state pair. This call advances the candidate worlds together.
+4. In `run(times, *, seed, deadline)`, advance the combined state with the same timestep and XPBD iteration settings as the one-member case. At each step, clear forces, detect contacts, call `SolverXPBD.step()`, and swap the state pair. This call advances the candidate worlds together.
 5. Read each box's position at the requested times and return one `Trace` per candidate in input order. For this example, each trace has `values` shaped `[T,1]` and `positions` shaped `[T,1,3]`. Copy retained samples and convert GPU observations to NumPy arrays for the existing evaluator.
 6. Check the deadline during simulation. Return a `SimulationError` in a failed candidate's slot when the failure can be isolated. An exception from the whole call affects the chunk. Release adapter-owned resources in `close()` when needed.
 
 Newton's world identifiers control collision isolation. The adapter must also preserve the correspondence between parameter readback, simulated bodies, and returned traces. [Pinned Newton world construction](https://github.com/newton-physics/newton/blob/d37f4d3d341ccce1e06a1dff21e9a054759b4855/newton/_src/sim/builder.py#L4382) · [Batch interface](integration-guide.md#batchenvironment-rollout-and-episode-execute-candidates)
 
-Once `SlidingBatchEnvironment` implements these operations with the constructor arguments shown below, add this asset subclass alongside the adapter. It inherits the single-environment construction method and the asset export/reload behavior from `SlidingAsset`.
+Once `SlidingBatchEnvironment` implements these operations with the constructor arguments shown below, add this asset subclass alongside the adapter. It inherits the export and reload behavior of `SlidingAsset`.
 
 ```python
 class BatchedSlidingAsset(SlidingAsset):
@@ -287,7 +300,7 @@ class BatchedSlidingAsset(SlidingAsset):
         )
 ```
 
-### Select the batch path in the assembly
+### Select the GPU backend in the assembly
 
 Use the implemented `BatchedSlidingAsset` when constructing the asset, and set `device="cuda:0"` in the new template's `numeric_settings`. Construct the rollout and optimizer as follows, then pass them as `rollout=rollout` and `optimizer=optimizer` to the new `Tuning`.
 
@@ -300,18 +313,18 @@ rollout = Rollout(worlds=4, parameter_rtol=1e-6)
 optimizer = GridSearch(levels=41, batch_size=8)
 ```
 
-Overriding `create_batch_environment()` selects the batch execution path automatically. `worlds=4` limits each batch environment to four candidates. Eight candidates therefore use two chunks per experiment. Across the two training experiments, that produces four batch-environment calls and 16 episodes. The current rollout executes experiments, repeats, and chunks in sequence, while the simulator advances the worlds within each chunk together.
+`worlds=4` limits each batch environment to four candidates. Eight candidates therefore use two chunks per experiment. Across the two training experiments, that produces four batch-environment calls and 16 episodes. The current rollout executes experiments, repeats, and chunks in sequence, while the simulator advances the worlds within each chunk together.
 
 | Setting | Effect |
 |---|---|
-| `Rollout.capacity` | Worker count for the ordinary independent-environment path |
-| `Rollout.worlds` | Maximum candidates in one batch environment, after the asset supplies the batch method |
+| `ThreadedBatchEnvironment.workers` | Maximum concurrent CPU members in this backend |
+| `Rollout.worlds` | Maximum candidates in one batch environment |
 | `Optimizer.batch_size` | Requested candidates per search batch, subject to available candidates and budget |
 | `Template.numeric_settings["device"]` | Simulation device consumed by the Newton adapter |
 
 The batch implementation must also handle smaller chunks, including one candidate during validation. Episode budgets count every candidate, experiment, and repeat. In this example, a search batch of eight candidates fits within the existing search and rollout budgets.
 
-Before a full calibration, compare the same candidate parameters under single-environment and batch execution. Check parameter readback, trace order, observation times, residuals, and state isolation. Compare different chunk sizes and candidate orders, and repeat the numerical refinements on the selected device. Then run a fresh `Tuning` through export/reload and final validation. The CPU sliding result above establishes the single-environment reference for these checks. [Execution contracts](integration-guide.md#running-candidates-together)
+Before a full calibration, compare the same candidate parameters in one-member and larger batches. Check parameter readback, trace order, observation times, residuals, and state isolation. Compare different chunk sizes and candidate orders, and repeat the numerical refinements on the selected device. Then run a fresh `Tuning` through export/reload and final validation. The CPU sliding result above establishes the one-member reference for these checks. [Execution contracts](integration-guide.md#running-candidates-together)
 
 ## Replace synthetic observations with measurements
 
@@ -336,15 +349,15 @@ The sample times belong to the observations. The simulator's integration timeste
 
 ## Connect a different simulator or object
 
-The simulator enters this example through the `asset=asset` argument of `Tuning`. `SlidingAsset.create_environment()` constructs `SlidingEnvironment`, which owns the Newton model, solver, and state. To run the same sliding calibration with another simulator, implement a replacement environment, connect it through an asset, and supply that asset and its matching template to a fresh `Tuning`.
+The simulator enters this example through the `asset=asset` argument of `Tuning`. `SlidingAsset.create_batch_environment()` constructs `SlidingEnvironment`, which owns the Newton models, solvers, and states. To run the same sliding calibration with another simulator, implement a replacement environment, connect it through an asset, and supply that asset and its matching template to a fresh `Tuning`.
 
 ### Replace the Newton calls in the environment
 
-Create a class derived from `Environment` for the selected simulator. Its constructor must build a fresh sliding scene, apply the candidate parameters, configure the numerical settings, and initialize the experiment. The following table identifies the calls in the existing adapter that need corresponding operations in the new backend. [Current sliding adapter](../examples/box_friction_calibration/backend.py)
+Create a class derived from `BatchEnvironment` for the selected simulator. Its constructor must build a fresh sliding scene per candidate, apply the parameters, configure the numerical settings, and initialize the experiment. The following table identifies the calls in the existing adapter that need corresponding operations in the new backend. [Current sliding adapter](../examples/box_friction_calibration/backend.py)
 
 | Location in the existing adapter | Current Newton operation | Operation to implement with the selected simulator |
 |---|---|---|
-| `SlidingEnvironment.__init__()` | `ModelBuilder`, `add_body()`, `add_shape_box()`, `add_ground_plane()` | Build the box and plane with the specified dimensions, density, coordinate frame, and initial pose |
+| `SlidingBox.__init__()` | `ModelBuilder`, `add_body()`, `add_shape_box()`, `add_ground_plane()` | Build the box and plane with the specified dimensions, density, coordinate frame, and initial pose |
 | Material and gravity setup | `ShapeConfig(mu=...)` and `ModelBuilder(gravity=...)` | Apply the pair friction coefficient and gravity using the new engine's material and force conventions |
 | Solver and state setup | `builder.finalize()`, `SolverXPBD(...)`, `model.state()`, `body_qd.assign()` | Create the simulation state, select the integrator or solver, consume the numerical settings, and set the measured initial speed |
 | `applied_parameters` | Read `model.shape_material_mu` and `model.gravity` | Read the effective values consumed by the new simulator and report them under the calibration keys `friction` and `gravity` |
@@ -352,17 +365,17 @@ Create a class derived from `Environment` for the selected simulator. Its constr
 | `run()` observations | Read `state_in.body_q` and copy positions | Sample or interpolate the box center at every requested observation time, convert to meters in the evidence frame, and retain independent samples |
 | `close()` | The current adapter uses the base implementation | Release any native simulation handles, processes, or other resources owned by the replacement environment |
 
-For the sliding experiment, `parameter_values` contains both the candidate `friction` and fixed `gravity`. The experiment settings supply `initial_speed` and `seed`. Store the dimensions and density in `Asset.config`, so export/reload reconstructs the same scene. Check how the new simulator combines surface friction values, then map the calibration's pair coefficient into those fields and read it back in the same convention.
+For the sliding experiment, each mapping in `parameter_values` contains both the candidate `friction` and fixed `gravity`. The experiment settings supply `initial_speed` and `seed`. Store the dimensions and density in `Asset.config`, so export/reload reconstructs the same scene. Check how the new simulator combines surface friction values, then map the calibration's pair coefficient into those fields and read it back in the same convention.
 
-At the end of the replacement environment's `run()`, convert the collected center positions into the observation format below. Here, `sampled_positions` contains one XYZ position per requested time, expressed in meters in the evidence frame.
+Convert each member's center positions into a `Trace` as shown below. Return the traces in candidate order from `run()`. Here, `sampled_positions` contains one XYZ position per requested time, expressed in meters in the evidence frame.
 
 ```python
 positions = np.asarray(sampled_positions, dtype=np.float64)[:, None, :]
 values = positions[:, :, 0].copy()
-return Trace(times.copy(), values, positions)
+trace = Trace(times.copy(), values, positions)
 ```
 
-The evaluator receives the X-position channel as `[T,1]`, and playback receives XYZ positions as `[T,1,3]`. The simulator-specific state stays inside the environment. [Environment and trace contract](integration-guide.md#asset-environment-and-trace-connect-the-simulator)
+The evaluator receives the X-position channel as `[T,1]`, and playback receives XYZ positions as `[T,1,3]`. The simulator-specific state stays inside the environment. [Environment and trace contract](integration-guide.md#asset-batchenvironment-and-trace-connect-the-simulator)
 
 ### Connect the replacement asset to Tuning
 
@@ -373,7 +386,7 @@ from newton_calibration import Asset
 
 
 class ReplacementSlidingAsset(Asset):
-    def create_environment(self, template, parameter_values, experiment_settings):
+    def create_batch_environment(self, template, parameter_values, experiment_settings):
         return ReplacementSlidingEnvironment(
             parameter_values,
             template.numeric_settings,
@@ -390,7 +403,7 @@ asset = ReplacementSlidingAsset(
 
 In that assembly, `Tuning(asset=asset, template=template, ...)` now routes simulations through the replacement environment. Define a new `Template` whose `numeric_settings` keys are consumed by that environment. In particular, replace the XPBD solver selection, iteration settings, and float32 declaration with settings supported by the selected backend. Set meaningful refinements for its timestep, iteration controls, or discretization. `Template` records and passes these dictionaries to the adapter, and the adapter constructs the actual solver.
 
-For the same sliding task, use the reference X-position trajectories and physical parameter definitions to compare the backends. Configure `Rollout` readback tolerances for the new simulator's parameter precision and select execution capacity after checking its concurrency support. Construct fresh members and run the new `Tuning` through the existing evaluation, search, export/reload, and validation lifecycle.
+For the same sliding task, use the reference X-position trajectories and physical parameter definitions to compare the backends. Configure `Rollout` readback tolerances for the new simulator's parameter precision and choose `worlds` after checking its memory and concurrency limits. Construct fresh members and run the new `Tuning` through the existing evaluation, search, export/reload, and validation lifecycle.
 
 ### Check the integration and adapt the physical task
 

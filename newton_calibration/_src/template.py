@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 The Newton Developers
 # SPDX-License-Identifier: Apache-2.0
 
-"""Immutable, explicit single-environment construction conditions."""
+"""Immutable, explicit batch construction conditions."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import math
 from collections.abc import Iterable, Mapping
 from typing import Any, Self
 
-from .asset import Asset, BatchEnvironment, Environment
+from .asset import Asset, BatchEnvironment
 from .data import identity, immutable, plain
 from .evidence import Experiment
 
@@ -134,24 +134,12 @@ class Template:
         data["refinements"] = []
         return Template(**data).freeze()
 
-    def instantiate(self, asset: Asset, parameter_values: Mapping[str, float], experiment: Experiment) -> Environment:
-        """``instantiate(asset, parameter_values, experiment)`` constructs one environment."""
-        if not self._frozen:
-            raise RuntimeError("freeze Template before executing")
-        if set(parameter_values) & set(self.fixed_parameters):
-            raise ValueError("a parameter cannot be both calibrated and fixed")
-        settings = self.experiment_settings[experiment.id]
-        if "seed" not in settings:
-            raise ValueError("each experiment must explicitly declare its seed")
-        complete = {**dict(self.fixed_parameters), **parameter_values}
-        return asset.create_environment(self, complete, settings)
-
     def instantiate_batch(
         self, asset: Asset, parameter_values: Iterable[Mapping[str, float]], experiment: Experiment
     ) -> BatchEnvironment:
-        """Create one BatchEnvironment for several candidates, with the checks of instantiate.
+        """Merge fixed parameters and create a fresh batch for one or more candidates.
 
-        ``instantiate_batch(...)`` constructs a batch. ``Rollout`` normally calls these methods.
+        Pass ``[values]`` for a single candidate. Its readback and result are both in slot zero.
         """
         if not self._frozen:
             raise RuntimeError("freeze Template before executing")
@@ -163,4 +151,6 @@ class Template:
             if set(values) & set(self.fixed_parameters):
                 raise ValueError("a parameter cannot be both calibrated and fixed")
             complete.append({**dict(self.fixed_parameters), **values})
+        if not complete:
+            raise ValueError("a batch needs at least one candidate")
         return asset.create_batch_environment(self, tuple(complete), settings)

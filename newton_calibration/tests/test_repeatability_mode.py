@@ -20,13 +20,13 @@ class TestRepeatabilityMode(TempPathTestCase):
     def test_fixed_configuration_runs_without_claiming_refinement(self):
         tuning = fixed_tuning(self.tmp_path)
         observed = []
-        original = tuning.asset.create_environment
+        original = tuning.asset.create_batch_environment
 
         def create(template, values, settings):
             observed.append(template.numeric_settings["dt"])
             return original(template, values, settings)
 
-        tuning.asset.create_environment = create
+        tuning.asset.create_batch_environment = create
         result = tuning.run()
         self.assertEqual(result.acceptance, "accepted", tuning.state.errors)
         report = tuning.state.analysis_reports["numerical"]
@@ -39,7 +39,7 @@ class TestRepeatabilityMode(TempPathTestCase):
 
     def test_repeatability_rejects_unstable_observations(self):
         tuning = fixed_tuning(self.tmp_path)
-        original = tuning.asset.create_environment
+        original = tuning.asset.create_batch_environment
         count = 0
 
         def create(template, values, settings):
@@ -50,14 +50,15 @@ class TestRepeatabilityMode(TempPathTestCase):
             shift = count * 100.0
 
             def unstable(*args, **kwargs):
-                trace = run(*args, **kwargs)
-                trace.values += shift
-                return trace
+                traces = run(*args, **kwargs)
+                for trace in traces:
+                    trace.values += shift
+                return traces
 
             environment.run = unstable
             return environment
 
-        tuning.asset.create_environment = create
+        tuning.asset.create_batch_environment = create
         result = tuning.run()
         self.assertEqual(result.acceptance, "rejected_numerics")
         self.assertNotIn("train", tuning.state.budget_usage)

@@ -16,7 +16,7 @@ Route unresolved semantics to tuning-evidence, tuning-environment, or tuning-sea
 
 | Member | Contract to preserve |
 |---|---|
-| Asset / Environment | Fresh state, real binding/readback, physical time, close, export/reload, independent physical benchmarks |
+| Asset / BatchEnvironment | Fresh state, real binding/readback, physical time, close, export/reload, independent physical benchmarks |
 | Rollout | Stable identities/order, A/B/A isolation, single/batch equivalence, deadlines and failure records |
 | Evaluator | Shapes, nonfinite/failed inputs, metric_spec/fingerprint, analysis features and consistent validation |
 | Optimizer | Pending complete batches, finite feedback protocol, required state, factual diagnostics only |

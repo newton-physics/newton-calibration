@@ -89,7 +89,7 @@ def main():
         asset=asset,
         evaluator=Evaluator(loss="squared_error", max_normalized_error=2.0),
         parameters=parameters,
-        rollout=Rollout(capacity=1, parameter_rtol=1e-6),
+        rollout=Rollout(worlds=1, parameter_rtol=1e-6),
         optimizer=GridSearch(levels=41, batch_size=8),
         decision=Decision(
             max_trials=41,

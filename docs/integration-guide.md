@@ -9,13 +9,13 @@ SPDX-License-Identifier: CC-BY-4.0
 
 These interfaces apply to the version shown in the page header. Import core classes from `newton_calibration`. The quick start shows a complete assembly using the public classes and an explicit simulator adapter.
 
-`Tuning` combines ten members named `evidence`, `asset`, `evaluator`, `parameters`, `rollout`, `optimizer`, `decision`, `validator`, `template`, and `play`. It owns `RunState` and returns `TuningResult`. An adapter implements the model construction, parameter binding, and observation readout through `Asset` and `Environment`.
+`Tuning` combines ten members named `evidence`, `asset`, `evaluator`, `parameters`, `rollout`, `optimizer`, `decision`, `validator`, `template`, and `play`. It owns `RunState` and returns `TuningResult`. An adapter implements the model construction, parameter binding, and observation readout through `Asset` and `BatchEnvironment`.
 
 | Responsibility | Interfaces |
 |---|---|
 | Observations | [Evidence and Experiment](#evidence-and-experiment-store-observations) |
 | Search values and fixed conditions | [Parameters](#parameter-and-parameters-define-the-search-space), [Template](#template-fixes-a-runs-configuration) |
-| Simulation | [Asset, Environment, Trace](#asset-environment-and-trace-connect-the-simulator), [Rollout](#batchenvironment-rollout-and-episode-execute-candidates) |
+| Simulation | [Asset, BatchEnvironment, Trace](#asset-batchenvironment-and-trace-connect-the-simulator), [Rollout](#batchenvironment-rollout-and-episode-execute-candidates) |
 | Scoring, search, and stopping | [Evaluator](#evaluator-converts-trajectories-into-objectives-and-constraints), [Optimizer](#optimizer-gridsearch-and-cmaes-propose-candidates), [Decision](#decision-controls-budgets-and-stopping) |
 | Candidate checks and presentation | [Validator](#validator-checks-the-exported-candidate), [Play](#play-displays-saved-trajectories) |
 | Lifecycle and results | [Tuning](#tuning-assembles-members-and-returns-results), [analysis scope](#lifecycle-and-analysis-scope), [result files](#result-files) |
@@ -42,9 +42,9 @@ The quickstart's sliding example uses `SolverXPBD` on the CPU with a 1/480 s tim
 
 [Lifecycle and analysis scope](#lifecycle-and-analysis-scope) explains qualification scope and tolerance scaling.
 
-## Asset, Environment, and Trace connect the simulator
+## Asset, BatchEnvironment, and Trace connect the simulator
 
-See {py:class}`~newton_calibration.Asset`, {py:class}`~newton_calibration.Environment`, and {py:class}`~newton_calibration.Trace`.
+See {py:class}`~newton_calibration.Asset`, {py:class}`~newton_calibration.BatchEnvironment`, and {py:class}`~newton_calibration.Trace`.
 
 The quickstart's `SlidingAsset` constructs a Newton model and `SolverXPBD` through their public APIs. The package's `newton_calibration.examples` module also exports NumPy-based `SlidingAsset` and `OscillatorAsset` demo adapters. The cable factory connects the measured cable study to its pinned solver. [Newton sliding adapter](../examples/box_friction_calibration/backend.py) · [NumPy demo exports](../newton_calibration/examples.py) · [Cable factory](../examples/cable_calibration/run.py)
 
@@ -99,9 +99,9 @@ Check these contracts before the first complete run. The linked member reference
 
 - Evidence ([Evidence and Experiment store observations](#evidence-and-experiment-store-observations)). Supply `[T,D]` reference values, `[T]` times, Boolean `[T,D]` masks, and positive broadcastable scales. `Evidence` rejects a group label shared by training and validation data, but the label itself does not prove independence, so keep the acquisition records. `Evidence` holds only training and validation data. Track development and sealed-data use across runs outside the module, along with image processing, camera calibration, and data collection.
 - Parameters and template ([Parameters](#parameter-and-parameters-define-the-search-space) and [Template](#template-fixes-a-runs-configuration)). The asset baseline must equal the `Parameters` baseline, search keys must be disjoint from `Template.fixed_parameters`, and log-transformed parameters need a positive lower bound. Keep provenance, dependencies, and applicability in the Registry or experimental specification.
-- Adapter ([Asset, Environment, and Trace connect the simulator](#asset-environment-and-trace-connect-the-simulator)). `create_environment()` reads `Template.experiment_settings[experiment.id]` as inputs, initial states, boundaries, and seeds, builds independent mutable state, and reports values read back from the model through `applied_parameters`. `run()` uses the template's integration settings and returns a `Trace` aligned with the reference times. Raise `SimulationError` only for expected candidate failures, not for implementation errors. The backend must check the deadline itself, because a blocked simulation can run past the thread-based execution deadline.
+- Adapter ([Asset, BatchEnvironment, and Trace connect the simulator](#asset-batchenvironment-and-trace-connect-the-simulator)). `create_batch_environment()` receives merged parameter mappings and the experiment settings. Initialize fresh state and read back each member's effective parameters. Sample at the reference times and check the deadline during simulation. Return a `SimulationError` in a member's slot for an isolated physical failure.
 - Scoring ([Evaluator converts trajectories into objectives and constraints](#evaluator-converts-trajectories-into-objectives-and-constraints)). A custom evaluator returns all five arrays and keeps maximum error in `metrics[:,1]`, which `Tuning` and `Validator` read. Change the affected members together if that column moves.
-- Execution ([BatchEnvironment, Rollout, and Episode execute candidates](#batchenvironment-rollout-and-episode-execute-candidates)). Ordinary assets run in independent environments on `Rollout.capacity` threads. A batch environment must preserve candidate order and per-candidate readback and results. GPU batching and distributed execution need backend support; see [running candidates together](#running-candidates-together).
+- Execution ([BatchEnvironment, Rollout, and Episode execute candidates](#batchenvironment-rollout-and-episode-execute-candidates)). A batch environment must preserve candidate order and per-candidate readback and results. GPU batching and distributed execution need backend support; see [running candidates together](#running-candidates-together).
 
 ## Lifecycle and analysis scope
 
@@ -149,13 +149,11 @@ Default asset JSON stores parameters, adapter type, and construction configurati
 
 ## Running candidates together
 
-For independent environments, `Rollout(capacity=4)` runs up to four episodes on threads. An episode represents one candidate, experiment, and repeat.
+Each `Asset.create_batch_environment()` call returns a fresh `BatchEnvironment` for one experiment, repeat and chunk. `Rollout(worlds=4)` groups up to four valid candidates at a time. An episode represents one candidate, experiment and repeat. Parameter readback and the `Trace` or `SimulationError` results follow candidate order, even for a chunk of one.
 
-For a simulator that handles multiple candidates in one environment, implement `Asset.create_batch_environment()` and return a `BatchEnvironment`. It reports one applied-parameter mapping per candidate and returns one `Trace` or `SimulationError` per candidate in input order. Each chunk uses one experiment and repeat. `Rollout(worlds=4)` limits a chunk to four candidates. The adapter owns the simulator-specific batching implementation.
+`Rollout` processes experiments, repeats and chunks sequentially. Inside a chunk, a backend can vectorize computation, pack multiple worlds into a simulator, or use independent CPU models. For the last option, subclass {py:class}`~newton_calibration.backends.ThreadedBatchEnvironment`. Set `workers` to the maximum number of concurrent simulations. The backend joins its workers before `Rollout` closes the batch.
 
-The current batch path processes experiments, repeats, and chunks sequentially. Parallel execution occurs inside the batch environment. `capacity` controls the ordinary threaded path, and `worlds` controls the batch path's chunk size. The sliding quickstart shows the worker configuration and the adapter extension required for Newton multi-world execution. [Replace single env rollout with multi env rollout](quickstart.md#replace-single-env-rollout-with-multi-env-rollout)
-
-CPU threads and simulator batching have different memory and scheduling costs. Check candidate isolation, output order, parameter readback, and the backend's concurrency support before increasing capacity. [Bundled batching interfaces](../newton_calibration/examples.py)
+Check candidate isolation, output order, readback and simulator thread safety before increasing concurrency. [Configure batch execution](quickstart.md#configure-batch-execution)
 
 ## Compatibility and saved assets
 

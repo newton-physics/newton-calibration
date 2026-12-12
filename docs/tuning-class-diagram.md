@@ -21,7 +21,7 @@ classDiagram
     }
     class Asset {
         load_or_create()
-        create_environment()
+        create_batch_environment()
         export()
     }
     class Evaluator {
@@ -50,14 +50,14 @@ classDiagram
     class Template {
         resolve()
         freeze()
-        instantiate()
+        instantiate_batch()
     }
     class Play {
         compare()
         export_usd()
     }
     class RunState
-    class Environment {
+    class BatchEnvironment {
         run()
         close()
     }
@@ -72,8 +72,8 @@ classDiagram
     Tuning *-- Template
     Tuning *-- Play
     Tuning *-- RunState
-    Asset ..> Environment : creates
-    Rollout ..> Environment : executes
+    Asset ..> BatchEnvironment : creates
+    Rollout ..> BatchEnvironment : executes
     Validator ..> Tuning : shared evaluation path
     Play ..> RunState : saved artifacts
 ```
@@ -92,7 +92,7 @@ Sensitivity and identifiability are Tuning methods. Parameter definitions and ma
 | Validation result | Frozen candidate metrics, pass/fail, scope and qualification |
 | TuningResult | Parameters, termination_reason, acceptance, asset_path, run_directory |
 
-Failed or missing results cannot become zero loss. Environment slots do not replace stable trial identity. Large traces may be stored separately with references.
+Failed or missing results cannot become zero loss. Batch slots do not replace stable trial identity. Large traces may be stored separately with references.
 
 ## Lifecycle
 

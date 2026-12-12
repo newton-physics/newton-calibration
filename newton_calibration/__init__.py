@@ -3,7 +3,7 @@
 
 """Public objects for composable, batch parameter tuning."""
 
-from ._src.asset import Asset, BatchEnvironment, Environment, SimulationError
+from ._src.asset import Asset, BatchEnvironment, SimulationError
 from ._src.data import BatchResult, DecisionResult, Episode, RunState, Trace, TrialBatch, TuningResult
 from ._src.decision import Decision
 from ._src.evaluator import Evaluator
@@ -23,7 +23,6 @@ __all__ = [
     "BatchResult",
     "Decision",
     "DecisionResult",
-    "Environment",
     "Episode",
     "Evaluator",
     "Evidence",

@@ -38,7 +38,7 @@ The examples under `examples/` are repository examples, not part of the installe
 
 ```bash
 newton-calibration demo --case sliding --optimizer grid --workspace workspace/sliding
-newton-calibration demo --case oscillator --optimizer cma_es --capacity 4 --workspace workspace/oscillator
+newton-calibration demo --case oscillator --optimizer cma_es --worlds 4 --workspace workspace/oscillator
 newton-calibration inspect workspace/oscillator/<run-id>
 ```
 
@@ -57,7 +57,7 @@ supported core API:
 |---|---|
 | Lifecycle and result | `Tuning`, `TuningResult`, `RunState` |
 | Evidence and observations | `Evidence`, `Experiment`, `Trace`, `Episode` |
-| Simulation | `Asset`, `Environment`, `BatchEnvironment`, `SimulationError`, `Template`, `Rollout` |
+| Simulation | `Asset`, `BatchEnvironment`, `SimulationError`, `Template`, `Rollout` |
 | Search and evaluation | `Parameter`, `Parameters`, `Optimizer`, `GridSearch`, `CMAES`, `Evaluator`, `TrialBatch`, `BatchResult` |
 | Decisions and validation | `Decision`, `DecisionResult`, `Validator`, `Play` |
 
@@ -77,7 +77,7 @@ tuning = make_tuning(
     "oscillator",
     workspace="workspace/api_example",
     optimizer="cma_es",
-    capacity=4,
+    worlds=4,
 )
 # Construction creates no simulation and does not start optimization.
 result = tuning.run()
@@ -99,9 +99,9 @@ The Newton XPBD example shows the full construction of an asset, environment, ev
 1. **Evidence:** create Experiment objects with reference `[T,D]`, times `[T]`, broadcastable positive scales, a Boolean `[T,D]` mask, weights and acquisition-group IDs. Separate training and validation acquisition groups. Slicing one recording does not create an independent experiment.
 2. **Parameters:** define units, bounds, baselines and linear/log transforms. The asset baseline must match exactly. Define only the parameters you are actually fitting.
 3. **Template:** declare fixed physics, initial states, excitations, seeds, numerical settings and discretization. Add refinement templates for timestep/iteration accuracy; decide explicitly whether spatial refinement is a gate or diagnostic.
-4. **Asset / Environment:** implement `Asset.create_environment(template, parameter_values, experiment_settings)`. Each environment owns its mutable simulator state. `applied_parameters` must read back actual simulator values, not echo input.
-5. **Environment.run(times, seed, deadline):** return a Trace aligned to the requested times. Values are `[T,D]`; optional positions are `[T,N,3]`. Use the template integration timestep and honor the monotonic-clock deadline. Raise SimulationError for candidate numerical failures; distinguish implementation errors.
-6. **Rollout / Evaluator:** choose capacity and backend readback tolerances. Keep episode identity and batch order intact. Custom evaluators must preserve losses, metrics, constraints, valid masks and residual-feature contracts.
+4. Implement `Asset.create_batch_environment` for one or more candidates. Each batch owns fresh mutable state. Report effective values read back from the simulator in `applied_parameters`, one mapping per candidate.
+5. Implement `BatchEnvironment.run(times, *, seed, deadline)`. Return one `Trace` with values shaped `[T,D]` and optional positions shaped `[T,N,3]` per candidate. Use the template integration timestep and honor the monotonic deadline. Return a `SimulationError` in a failed member's slot. A raised exception affects the entire chunk.
+6. **Rollout / Evaluator:** choose `worlds` and backend readback tolerances. Keep episode identity and batch order intact. Custom evaluators must preserve losses, metrics, constraints, valid masks and residual-feature contracts.
 7. **Optimizer / Decision:** choose GridSearch or CMAES and set all-phase budgets. Decision alone authorizes continuation.
 8. **Validator / Play:** retest a reloaded frozen asset on training data and separate validation; save visual comparisons from recorded traces. Do not send validation scores back to the optimizer.
 9. Compose a Tuning and call its existing `run()` once.
@@ -232,22 +232,39 @@ python -m examples.cable_calibration.verify
 ruff check newton_calibration examples/cable_calibration/run.py examples/cable_calibration/verify.py
 ```
 
-The frozen cable backend files preserve historical source bytes and formatting for provenance. New factory/verification code is checked separately. See the case README for optional solver-dependent construction checks and their limits.
+The cable factory records the adapter and solver hashes for each new run. See the [cable example](../examples/cable_calibration/README.md) for the archived records and solver-dependent checks.
 
 ## Running candidates together
 
-The oscillator example can integrate several candidates in one environment:
+`Rollout(worlds=4)` splits the valid candidates into chunks of at most four for each experiment and repeat. With `worlds=None` all valid candidates in the current batch run together. The backend decides how to execute each chunk.
 
 ```python
 from newton_calibration.examples import make_tuning
 
-tuning = make_tuning("oscillator", optimizer="grid", batched=True, worlds=4)
-result = tuning.run()
+# Integrate the batch with NumPy arrays.
+vectorized = make_tuning("oscillator", optimizer="grid", worlds=4)
+
+# Give four independent CPU simulations up to two worker threads.
+threaded = make_tuning("oscillator", optimizer="grid", worlds=4, workers=2)
 ```
 
-An asset opts in by implementing `Asset.create_batch_environment`. Its
-`BatchEnvironment` reports the applied parameters for each member and returns
-one `Trace` or `SimulationError` per candidate, in input order. Each chunk
-uses one experiment and repeat. `Rollout(worlds=4)` limits the candidates per
-chunk. Assets with only `create_environment` continue to use one environment
-per episode with the configured thread capacity.
+The oscillator demo uses vectorized NumPy by default. Sliding runs independent CPU models serially by default. Both demos accept `--worlds` and `--workers`. For a custom CPU backend, subclass `newton_calibration.backends.ThreadedBatchEnvironment` and implement `run_member(index, times, *, seed, deadline)`. Give each member independent state. One worker or one member runs on the calling thread. Multiple workers require a thread-safe simulator.
+
+For a direct check with one candidate, supply a one-element sequence to a frozen template. The result keeps the same shape and failure semantics as a larger batch.
+
+```python
+from newton_calibration import SimulationError
+
+template = vectorized.template.freeze()
+asset = vectorized.asset
+experiment = vectorized.evidence.train_data[0]
+batch = template.instantiate_batch(asset, [asset.baseline_parameters], experiment)
+try:
+    seed = template.experiment_settings[experiment.id]["seed"]
+    (outcome,) = batch.run(experiment.times, seed=seed, deadline=None)
+    if isinstance(outcome, SimulationError):
+        raise outcome
+    print(batch.applied_parameters[0], outcome.values)
+finally:
+    batch.close()
+```
