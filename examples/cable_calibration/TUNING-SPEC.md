@@ -74,7 +74,7 @@ C reduces the directly comparable B* objective by 76.0088%. Improved first-cycle
 - Historical CableAsset or SLSCableAsset, with portable parameters and fixed template.
 - CableEvaluator for A/B, DistalDynamicEvaluator for B*/C.
 - Parameters from stage definitions; Template from the actual frozen configuration.
-- NewtonRollout with capacity 8.
+- `Rollout(worlds=8)` with up to eight rods per Newton model.
 - CMAES (batch 8, sigma 0.2, seed 42), except B* GridSearch (17 levels, batch 8).
 - Decision from archived run limits.
 - HistoricalValidator preserving the diagnostic status of plugged evidence.

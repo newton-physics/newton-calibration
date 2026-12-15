@@ -21,6 +21,7 @@ from newton_calibration import (
     Parameter,
     Parameters,
     Play,
+    Rollout,
     Template,
     Tuning,
 )
@@ -54,7 +55,9 @@ def build_tuning(stage, *, newton_source, workspace="workspace/cable", device=No
     backend_stage = "b" if stage == "Bstar" else stage.lower()
     package = f"{__package__}.backends.{backend_stage}"
     backend = importlib.import_module(package + (".sls_backend" if stage == "C" else ".newton_backend"))
-    rollout = importlib.import_module(package + ".rollout")
+    from .backends.batch import ClampRollout  # noqa: PLC0415
+
+    rollout_type = Rollout if stage == "A" else ClampRollout
     evaluator_type = DistalDynamicEvaluator if stage in ("Bstar", "C") else CableEvaluator
     parameters = Parameters([Parameter(**p) for p in config["parameters"]])
     data = config["template"]
@@ -64,6 +67,7 @@ def build_tuning(stage, *, newton_source, workspace="workspace/cable", device=No
     experiments = load_experiments()
     adapter_paths = sorted((CASE / "backends" / backend_stage).glob("*.py"))
     adapter_paths += [
+        CASE / "backends" / "batch.py",
         CASE / "backends" / "validation.py",
         CASE / "backends" / "staged_evaluator.py",
     ]
@@ -89,7 +93,7 @@ def build_tuning(stage, *, newton_source, workspace="workspace/cable", device=No
         evaluator=evaluator_type(),
         parameters=parameters,
         template=Template(**data),
-        rollout=rollout.NewtonRollout(capacity=8),
+        rollout=rollout_type(worlds=8, parameter_rtol=2e-6, parameter_atol=1e-8),
         optimizer=GridSearch(levels=17, batch_size=8) if stage == "Bstar" else CMAES(batch_size=8, sigma=0.2, seed=42),
         decision=Decision(**config["decision"]),
         validator=HistoricalValidator(max_objective=1.0, max_error=3.0),

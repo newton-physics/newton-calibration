@@ -16,7 +16,6 @@ API Reference
    CMAES
    Decision
    DecisionResult
-   Environment
    Episode
    Evaluator
    Evidence
@@ -36,3 +35,11 @@ API Reference
    Tuning
    TuningResult
    Validator
+
+.. currentmodule:: newton_calibration.backends
+
+.. autosummary::
+   :toctree: _generated
+   :nosignatures:
+
+   ThreadedBatchEnvironment

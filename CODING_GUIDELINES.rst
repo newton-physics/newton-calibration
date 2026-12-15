@@ -67,8 +67,8 @@ Implementation lives under ``newton_calibration/_src/``. Public modules are thin
 re-export layers; CLI modules only forward execution to the implementation.
 Names with a leading underscore, and everything under the repository's
 ``examples/`` directory, are internal. Examples and documentation must import
-core objects through :mod:`newton_calibration`. The frozen cable backends retain
-their historical imports through compatibility modules to preserve source hashes.
+core objects through :mod:`newton_calibration`. The cable factory records
+source hashes for both stage-specific and shared adapters.
 
 Update the user guide whenever a public symbol or module is added, removed,
 or renamed.

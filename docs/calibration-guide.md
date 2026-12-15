@@ -11,7 +11,7 @@ Use this guide to decide what a calibration should establish, design the evidenc
 
 Begin with the quick start to run an example and connect your own measurements and model. Here, follow the workflow from task definition through validation, returning to earlier decisions when the evidence calls for a revision.
 
-An **adapter** connects a simulator to Newton Calibration. Its `Asset` and `Environment` classes construct the model, apply parameters, reset the experiment, and return simulated observations in the same units and order as the measurements.
+An **adapter** connects a simulator to Newton Calibration. Its `Asset` and `BatchEnvironment` classes construct the model, apply parameters, reset the experiment, and return simulated observations in the same units and order as the measurements.
 
 - [Choose the calibration goal](#choose-the-goal-and-the-evidence-it-needs).
 - [Work through the stages](#workflow-and-stage-deliverables).

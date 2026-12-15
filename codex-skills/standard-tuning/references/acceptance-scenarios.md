@@ -22,4 +22,4 @@ Use independent temporary cases without overwriting assets or historical runs. A
 | Authorized run with unknown critical facts | Ask only necessary facts and continue independent checks; timeout is not approval |
 | Model revised after viewing holdout | Record development use and arrange fresh independent evidence |
 
-A build-only test may make prepare/run/Environment.run fail on any call, then perform an authorized small run with a fresh object in another workspace. Record inputs, commands, status, and artifacts; distinguish format validation, manual review, execution, and independent agent behavior evaluation.
+A build-only test may make prepare/run/BatchEnvironment.run fail on any call, then perform an authorized small run with a fresh object in another workspace. Record inputs, commands, status, and artifacts; distinguish format validation, manual review, execution, and independent agent behavior evaluation.

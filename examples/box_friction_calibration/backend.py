@@ -10,10 +10,10 @@ import numpy as np
 import warp as wp
 from newton.solvers import SolverXPBD
 
-from newton_calibration import Asset, Environment, Trace
+from newton_calibration import Asset, BatchEnvironment, Trace
 
 
-class SlidingEnvironment(Environment):
+class SlidingBox:
     """Simulate a box on a horizontal plane and observe its center position [m]."""
 
     def __init__(self, parameters, numeric_settings, initial_speed, config):
@@ -67,10 +67,21 @@ class SlidingEnvironment(Environment):
         return Trace(times.copy(), positions[:, :, 0].copy(), positions)
 
 
+class SlidingEnvironment(BatchEnvironment):
+    """Step the independent XPBD models serially on the calling thread."""
+
+    def __init__(self, parameter_values, settings, initial_speed, config):
+        self.boxes = [SlidingBox(p, settings, initial_speed, config) for p in parameter_values]
+        self.applied_parameters = [box.applied_parameters for box in self.boxes]
+
+    def run(self, times, *, seed, deadline):
+        return [box.run(times, seed=seed, deadline=deadline) for box in self.boxes]
+
+
 class SlidingAsset(Asset):
     """Construct a fresh Newton model for each candidate and experiment."""
 
-    def create_environment(self, template, parameter_values, experiment_settings):
+    def create_batch_environment(self, template, parameter_values, experiment_settings):
         settings = template.numeric_settings
         if settings["solver"] != "SolverXPBD" or settings["dtype"] != "float32":
             raise ValueError("SlidingAsset requires SolverXPBD with float32 state")

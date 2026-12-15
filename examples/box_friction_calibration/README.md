@@ -36,7 +36,7 @@ The evidence scale is 0.03 m. The validator requires per-experiment RMSE at most
 
 The expected result is `accepted`, `target_reached`, and friction `0.35`. Inspect `run_state.json` for the actual qualification, identifiability, training retest, validation, and numerical retest reports. The run also saves observations, predictions, the assembled configuration, and the exported asset. [Result files](../../docs/integration-guide.md#result-files)
 
-The quickstart also explains how to schedule independent CPU environments with `Rollout.capacity` and how to implement a Newton `BatchEnvironment` for multiple candidate worlds on a GPU. It covers parameter binding, per-world ground friction, output ordering, chunk sizes, and verification of the switch. [Replace single env rollout with multi env rollout](../../docs/quickstart.md#replace-single-env-rollout-with-multi-env-rollout)
+This XPBD adapter steps the models serially. The quickstart shows optional CPU threading with a separate synthetic demo and explains how to implement a Newton `BatchEnvironment` for multiple candidate worlds on a GPU. It covers parameter binding, per-world ground friction, output ordering, chunk sizes, and verification of the switch. [Configure batch execution](../../docs/quickstart.md#configure-batch-execution)
 
 After installation, inspect a run with its printed directory name.
 

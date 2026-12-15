@@ -213,7 +213,7 @@ Core tests, archive scoring, factory construction, and trajectory replay serve d
 | [data](data/) | Processed observations, normalized experiments, prehistory, compressed numeric traces |
 | [configs](configs/) | Portable stage configurations, parameters, fixed settings, splits, budgets |
 | [archive](archive/) | Original outcomes, summaries, diagnostics, expected metrics, provenance |
-| [backends](backends/) | Historical adapters with byte-identical stage copies shared |
+| [backends](backends/) | Stage-specific rod models and shared batch execution |
 | [solver](solver/) | Adapted SLS patch, upstream provenance, expected hashes, Newton license |
 | [reports](reports/) | Self-contained English and retained Chinese HTML reports |
 | [verify.py](verify.py) | CPU archive verification |
@@ -228,16 +228,16 @@ The factory selects the historical implementation required by each stage:
 | B* | `backends/b/` (identical to B) | Shared `DistalDynamicEvaluator` |
 | C | `backends/c/`, including the SLS extension | Shared `DistalDynamicEvaluator` |
 
-All stages share `backends/validation.py`; B* and C share
-`backends/staged_evaluator.py`. Only byte-identical copies are consolidated.
-A retains its original boundary/frame handling and readback tolerances; C retains
-its SLS initialization hooks and environment selection. `newton_backend.py` builds
-and advances the physical model, while `rollout.py` batches candidates and handles
-execution status. They serve different responsibilities.
+All stages share `backends/validation.py`. B* and C share
+`backends/staged_evaluator.py`. Each `newton_backend.py` builds and advances the
+stage's physical model. [CableBatchEnvironment](backends/batch.py) packs up to
+eight rods into one model per experiment and repeat. `Rollout(worlds=8)` handles
+chunking and episode status. Stage A keeps its original boundary and frame
+handling. B, B* and C retain their clamp readback tolerances. C also retains its
+SLS initialization hooks.
 
-The factory assembles these adapters with portable configuration. It performs a
-fresh run and does not pretend to resume a historical checkpoint. New run source
-hashes include both the selected stage directory and shared scoring modules.
+The factory starts a fresh run and records hashes of the stage directory,
+shared batch adapter and scoring modules.
 
 [provenance.json](archive/provenance.json) records the four historical run IDs,
 hashes of their original resolved configurations and results, and fingerprints of

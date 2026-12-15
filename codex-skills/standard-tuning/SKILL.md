@@ -41,7 +41,7 @@ Inspect current interfaces before generating code. The [contract snapshot](refer
 2. Provide an importable case factory, normally `build_tuning(workspace=...)` in build_tuning.py, returning a fresh Tuning each time. Reuse appropriate factories and adapters. Create adapters only for a demonstrated gap; do not add a configuration compiler or dynamic class registry.
 3. Importing and constructing must not simulate. Guard execution with a main entry point. Resolve data and dependencies in the user's environment.
 4. Treat workspace as a reusable root; never overwrite previous runs. Associate the specification hash, source/dependency versions, and decision sources with the run using existing metadata or case records. Do not create a second RunState.
-5. In a fresh process, call the factory and check real member types, baselines, mappings, fixed/tuned sets, experiment IDs/groups, times/shapes, dependencies, paths, and devices. For construction-only requests, do not call prepare(), run(), or Environment.run().
+5. In a fresh process, call the factory and check real member types, baselines, mappings, fixed/tuned sets, experiment IDs/groups, times/shapes, dependencies, paths, and devices. For construction-only requests, do not call prepare(), run(), or BatchEnvironment.run().
 6. For authorized execution, call run() once on a fresh instance. Sensitivity and identifiability remain Tuning methods; batch scores remain NumPy arrays; Optimizer updates state and Decision alone decides whether work continues.
 7. Inspect termination, training retest, validation, numerical qualification, and asset export/reload. Report loss improvement, stopping, and acceptance separately.
 

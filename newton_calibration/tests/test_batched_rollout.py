@@ -4,18 +4,26 @@
 """The batched Rollout path: one BatchEnvironment per experiment, repeat and chunk of trials."""
 
 import unittest
+from dataclasses import replace
 from itertools import product
+from threading import Barrier, get_ident
 from unittest import mock
 
 import numpy as np
 
-from newton_calibration import Rollout, SimulationError
+from newton_calibration import Asset, BatchEnvironment, Rollout, SimulationError, Trace
 from newton_calibration.examples import (
     BatchedOscillatorAsset,
     OscillatorBatchEnvironment,
+    OscillatorEnvironment,
     make_tuning,
 )
 from newton_calibration.tests.unittest_utils import TempPathTestCase
+
+
+class _BatchOnlyOscillator(Asset):
+    def create_batch_environment(self, template, parameter_values, experiment_settings):
+        return OscillatorBatchEnvironment(parameter_values, template.numeric_settings["dt"], experiment_settings)
 
 
 def _rollout_inputs(tmp_path, **kwargs):
@@ -33,11 +41,90 @@ def _episodes(tuning, trials, experiments):
 
 
 class TestBatchedRollout(TempPathTestCase):
-    def test_batched_matches_per_episode(self):
-        """A batched asset gives the same episodes, traces and readback as per-episode environments."""
-        single, trials, experiments = _rollout_inputs(self.tmp_path / "single")
-        batched, _, _ = _rollout_inputs(self.tmp_path / "batched", batched=True)
-        a = _episodes(single, trials, experiments)
+    def test_one_member_batch(self):
+        """Use the same factory and result shape for a single candidate."""
+        tuning, _, experiments = _rollout_inputs(self.tmp_path)
+        asset = _BatchOnlyOscillator(tuning.asset.baseline_parameters)
+        exp = experiments[0]
+        batch = tuning.template.instantiate_batch(asset, [asset.baseline_parameters], exp)
+        try:
+            self.assertIsInstance(batch, BatchEnvironment)
+            self.assertEqual(
+                list(batch.applied_parameters), [{**tuning.template.fixed_parameters, **asset.baseline_parameters}]
+            )
+            (trace,) = batch.run(exp.times, seed=17, deadline=None)
+            self.assertIsInstance(trace, Trace)
+        finally:
+            batch.close()
+
+    def test_empty_batch(self):
+        """Reject empty direct requests and skip chunks without valid trials."""
+        tuning, _, experiments = _rollout_inputs(self.tmp_path)
+        with self.assertRaisesRegex(ValueError, "at least one candidate"):
+            tuning.template.instantiate_batch(tuning.asset, [], experiments[0])
+        with mock.patch.object(tuning.asset, "create_batch_environment") as factory:
+            episodes = _episodes(tuning, [("bad", None)], experiments[:1])
+            factory.assert_not_called()
+        self.assertEqual([e.status for e in episodes], ["invalid_parameters"])
+
+    def test_asset_requires_batch_factory(self):
+        """Reject assets that cannot create a batch at construction time."""
+        with self.assertRaisesRegex(TypeError, "create_batch_environment"):
+            Asset({})
+
+    def test_invalid_workers(self):
+        """Reject nonpositive or noninteger worker counts."""
+        for workers in (0, -1, 2.5, True):
+            with self.subTest(workers=workers), self.assertRaisesRegex(ValueError, "workers"):
+                OscillatorEnvironment([{}], 0.01, {}, workers=workers)
+
+    def test_threaded_backend_runs_independent_members(self):
+        """Run two CPU workers per three-member chunk and isolate physical failures."""
+        tuning, trials, experiments = _rollout_inputs(self.tmp_path, workers=2, worlds=3)
+        live = [t for t in trials if t[1] is not None][:4]
+        exp = replace(experiments[0], repeats=2)
+        barrier = Barrier(2, timeout=5)
+        calls = []
+        original = OscillatorEnvironment.run_member
+
+        def run_member(env, index, times, *, seed, deadline):
+            calls.append((len(env.applied_parameters), index, seed, get_ident()))
+            if len(env.applied_parameters) == 3 and index < 2:
+                barrier.wait()
+            if index == 1:
+                raise SimulationError("member diverged")
+            return original(env, index, times, seed=seed, deadline=deadline)
+
+        with mock.patch.object(OscillatorEnvironment, "run_member", run_member):
+            episodes = _episodes(tuning, live, [exp])
+        self.assertEqual([e.key for e in episodes], [(tid, exp.id, repeat) for tid, _ in live for repeat in range(2)])
+        self.assertEqual(
+            [e.status for e in episodes], ["completed"] * 2 + ["numerical_failure"] * 2 + ["completed"] * 4
+        )
+        for seed in (1, 2):
+            self.assertEqual(sorted(n for n, _, s, _ in calls if s == seed), [1, 3, 3, 3])
+            self.assertEqual(len({tid for n, _, s, tid in calls if s == seed and n == 3}), 2)
+            self.assertEqual([tid for n, _, s, tid in calls if s == seed and n == 1], [get_ident()])
+
+    def test_threaded_batch_cleanup_on_error(self):
+        """Propagate timeouts and implementation errors and close each failed batch."""
+        tuning, trials, experiments = _rollout_inputs(self.tmp_path, workers=2)
+        for error, status in [(TimeoutError(), "timeout"), (ValueError(), "execution_error")]:
+            with (
+                self.subTest(status=status),
+                mock.patch.object(OscillatorEnvironment, "run_member", side_effect=error),
+                mock.patch.object(OscillatorEnvironment, "close") as close,
+            ):
+                episodes = _episodes(tuning, trials[:2], experiments[:1])
+                self.assertEqual([e.status for e in episodes], [status] * 2)
+                close.assert_called_once_with()
+
+    def test_batched_matches_threaded(self):
+        """Compare vectorized and threaded batches, including invalid candidates."""
+        threaded, trials, experiments = _rollout_inputs(self.tmp_path / "threaded", workers=3)
+        batched, _, _ = _rollout_inputs(self.tmp_path / "batched")
+        batched.asset = _BatchOnlyOscillator(batched.asset.baseline_parameters)
+        a = _episodes(threaded, trials, experiments)
         b = _episodes(batched, iter(trials), iter(experiments))
         self.assertEqual([e.key for e in a], [e.key for e in b])
         self.assertEqual([e.status for e in a], [e.status for e in b])
@@ -53,8 +140,8 @@ class TestBatchedRollout(TempPathTestCase):
 
     def test_worlds_splits_a_generation_without_changing_results(self):
         """Chunking a generation into several batch environments does not change any episode."""
-        whole, trials, experiments = _rollout_inputs(self.tmp_path / "whole", batched=True)
-        chunked, _, _ = _rollout_inputs(self.tmp_path / "chunked", batched=True, worlds=4)
+        whole, trials, experiments = _rollout_inputs(self.tmp_path / "whole")
+        chunked, _, _ = _rollout_inputs(self.tmp_path / "chunked", worlds=4)
         self.assertEqual(chunked.rollout.worlds, 4)
         a, b = _episodes(whole, trials, experiments), _episodes(chunked, trials, experiments)
         for x, y in zip(a, b, strict=True):
@@ -75,7 +162,7 @@ class TestBatchedRollout(TempPathTestCase):
             def create_batch_environment(self, template, parameter_values, experiment_settings):
                 return OneBadMember(parameter_values, template.numeric_settings["dt"], experiment_settings)
 
-        tuning, trials, experiments = _rollout_inputs(self.tmp_path, batched=True)
+        tuning, trials, experiments = _rollout_inputs(self.tmp_path)
         tuning.asset = OneBadAsset(tuning.asset.baseline_parameters)
         live = [t for t in trials if t[1] is not None]
         episodes = _episodes(tuning, live, experiments[:1])
@@ -98,7 +185,7 @@ class TestBatchedRollout(TempPathTestCase):
             def create_batch_environment(self, template, parameter_values, experiment_settings):
                 return WrongReadback(parameter_values, template.numeric_settings["dt"], experiment_settings)
 
-        tuning, trials, experiments = _rollout_inputs(self.tmp_path / "chunk", batched=True)
+        tuning, trials, experiments = _rollout_inputs(self.tmp_path / "chunk")
         tuning.asset = WrongAsset(tuning.asset.baseline_parameters)
         live = [t for t in trials if t[1] is not None]
         episodes = _episodes(tuning, live, experiments[:1])
@@ -106,15 +193,15 @@ class TestBatchedRollout(TempPathTestCase):
         for e in episodes:
             self.assertIn("readback", e.error)
 
-        run = make_tuning("oscillator", self.tmp_path / "run", optimizer="grid", batched=True)
+        run = make_tuning("oscillator", self.tmp_path / "run", optimizer="grid")
         run.asset = WrongAsset(run.asset.baseline_parameters)
         result = run.run()
         self.assertEqual(result.acceptance, "run_failed")
 
     def test_batched_oscillator_run_is_accepted(self):
-        """The full lifecycle accepts the batched oscillator and matches the per-episode run."""
-        single = make_tuning("oscillator", self.tmp_path / "single", optimizer="grid")
-        batched = make_tuning("oscillator", self.tmp_path / "batched", optimizer="grid", batched=True, worlds=16)
+        """The full lifecycle accepts the batched oscillator and matches the CPU run."""
+        single = make_tuning("oscillator", self.tmp_path / "single", optimizer="grid", workers=1)
+        batched = make_tuning("oscillator", self.tmp_path / "batched", optimizer="grid", worlds=16)
         a, b = single.run(), batched.run()
         self.assertEqual(b.acceptance, "accepted", batched.state.errors)
         self.assertEqual(a.parameters, b.parameters)
@@ -129,7 +216,8 @@ class TestBatchedRollout(TempPathTestCase):
                 Rollout(worlds=worlds)
 
     def test_invalid_batch_result_is_an_execution_error(self):
-        tuning, trials, experiments = _rollout_inputs(self.tmp_path, batched=True)
+        """Reject invalid results for the whole chunk."""
+        tuning, trials, experiments = _rollout_inputs(self.tmp_path)
         live = [trial for trial in trials if trial[1] is not None]
         with mock.patch.object(
             OscillatorBatchEnvironment,

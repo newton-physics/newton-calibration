@@ -12,8 +12,8 @@ import numpy as np
 from newton_calibration import (
     CMAES,
     Asset,
+    BatchEnvironment,
     Decision,
-    Environment,
     Episode,
     Evaluator,
     Evidence,
@@ -32,21 +32,23 @@ from newton_calibration.examples import make_tuning
 from newton_calibration.tests.unittest_utils import TempPathTestCase
 
 
-class SumEnvironment(Environment):
+class SumEnvironment(BatchEnvironment):
     def __init__(self, values):
-        self.applied_parameters = dict(values)
+        self.applied_parameters = [dict(p) for p in values]
 
     def run(self, times, *, seed, deadline):
-        value = sum(self.applied_parameters.values())
-        return Trace(
-            times,
-            np.full((len(times), 1), value, dtype=np.float64),
-            np.zeros((len(times), 1, 3), dtype=np.float64),
-        )
+        return [
+            Trace(
+                times,
+                np.full((len(times), 1), sum(p.values()), dtype=np.float64),
+                np.zeros((len(times), 1, 3), dtype=np.float64),
+            )
+            for p in self.applied_parameters
+        ]
 
 
 class SumAsset(Asset):
-    def create_environment(self, template, parameter_values, experiment_settings):
+    def create_batch_environment(self, template, parameter_values, experiment_settings):
         return SumEnvironment(parameter_values)
 
 
@@ -71,7 +73,7 @@ def make_sum(workspace, allow_reduction=False):
         evaluator=Evaluator(),
         optimizer=GridSearch(levels=31, batch_size=8),
         decision=Decision(target=1e-3),
-        rollout=Rollout(2),
+        rollout=Rollout(worlds=2),
         validator=Validator(0.01, 0.15),
         play=Play(),
         workspace=workspace,
@@ -80,9 +82,9 @@ def make_sum(workspace, allow_reduction=False):
 
 
 class BrokenReadback(SumAsset):
-    def create_environment(self, template, parameter_values, experiment_settings):
-        env = super().create_environment(template, parameter_values, experiment_settings)
-        env.applied_parameters["a"] += 1
+    def create_batch_environment(self, template, parameter_values, experiment_settings):
+        env = super().create_batch_environment(template, parameter_values, experiment_settings)
+        env.applied_parameters[0]["a"] += 1
         return env
 
 
@@ -96,21 +98,22 @@ class CorruptExport(SumAsset):
 class CorruptDynamics(SumAsset):
     def reload(self, path):
         loaded = super().reload(path)
-        original = loaded.create_environment
+        original = loaded.create_batch_environment
 
         def changed(template, parameter_values, experiment_settings):
             env = original(template, parameter_values, experiment_settings)
             original_run = env.run
 
             def biased(times, *, seed, deadline):
-                trace = original_run(times, seed=seed, deadline=deadline)
-                trace.values += 100.0
-                return trace
+                traces = original_run(times, seed=seed, deadline=deadline)
+                for trace in traces:
+                    trace.values += 100.0
+                return traces
 
             env.run = biased
             return env
 
-        loaded.create_environment = changed
+        loaded.create_batch_environment = changed
         return loaded
 
 
@@ -136,9 +139,10 @@ class TestInvariants(TempPathTestCase):
         with self.assertRaisesRegex(ValueError, "subspace"):
             tuning.parameters.encode(np.array([[1.0, 3.0]]))
 
-    def test_batch_capacity_does_not_change_trials_or_scores(self):
-        a = make_tuning("sliding", self.tmp_path / "one", optimizer="grid", capacity=1)
-        b = make_tuning("sliding", self.tmp_path / "many", optimizer="grid", capacity=4)
+    def test_worker_count_does_not_change_trials_or_scores(self):
+        """Verify that CPU parallelism preserves trial order and scores."""
+        a = make_tuning("sliding", self.tmp_path / "one", optimizer="grid", workers=1)
+        b = make_tuning("sliding", self.tmp_path / "many", optimizer="grid", workers=4)
         ra, rb = a.run(), b.run()
         self.assertEqual(ra.parameters, rb.parameters)
         for x, y in zip(a.state.batch_history, b.state.batch_history, strict=True):

@@ -336,7 +336,7 @@ class TestLevenbergMarquardtTuning(TempPathTestCase):
 
     def test_jacobian_timeout_preserves_the_best_candidate(self):
         """Stop at the time budget when the deadline expires in the first Jacobian batch."""
-        tuning = make_tuning("oscillator", self.tmp_path, optimizer="lm", batched=True)
+        tuning = make_tuning("oscillator", self.tmp_path, optimizer="lm")
         tuning.evaluator = Evaluator()
         execute = tuning.rollout.execute_batch
         with patch("time.monotonic", return_value=0.0) as clock:
@@ -357,7 +357,7 @@ class TestLevenbergMarquardtTuning(TempPathTestCase):
         """Keep all Jacobian probes while varying the damping grid across chunked rollouts."""
         for count in (None, 1, 5):
             with self.subTest(count=count):
-                tuning = make_tuning("oscillator", self.tmp_path, optimizer="lm", batched=True, worlds=2)
+                tuning = make_tuning("oscillator", self.tmp_path, optimizer="lm", worlds=2)
                 tuning.optimizer = LevenbergMarquardt(num_damping_candidates=count)
                 result = tuning.run()
                 self.assertEqual(result.acceptance, "accepted", tuning.state.errors)
@@ -381,7 +381,7 @@ class TestLevenbergMarquardtTuning(TempPathTestCase):
 
     def test_oscillator_demo_recovers_the_true_parameters(self):
         """Run the full lifecycle with LM and recover the synthetic oscillator's parameters."""
-        tuning = make_tuning("oscillator", self.tmp_path, optimizer="lm", capacity=1)
+        tuning = make_tuning("oscillator", self.tmp_path, optimizer="lm", workers=1)
         result = tuning.run()
         self.assertEqual(result.acceptance, "accepted", tuning.state.errors)
         np.testing.assert_allclose(

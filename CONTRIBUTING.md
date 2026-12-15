@@ -91,7 +91,7 @@ Do not add a second search, stopping, validation or recording loop; `Decision` a
 
 Cases live under `examples/`, one directory each, and use the public `newton_calibration` API only. A case consists of:
 
-* a backend that builds the scene and implements `Asset` and `Environment`, with parameter readback from the model;
+* a backend that builds the scene and implements `Asset` and `BatchEnvironment`, with parameter readback from the model;
 * a data loader that turns the recordings into `Experiment`s and experiment settings from one source;
 * a configuration with parameters, bounds, fixed values, numerical settings, refinements and budgets;
 * a script that generates the recordings, or a documented way to obtain them, with their content hashes (see "Assets and Recordings" below);

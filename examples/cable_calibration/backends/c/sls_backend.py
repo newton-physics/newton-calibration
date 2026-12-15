@@ -12,7 +12,7 @@ from newton._src.solvers.vbd.rigid_vbd_kernels import (
     compute_geometric_rod_kappa_cached_z,
 )
 
-from .newton_backend import CableAsset, CableEnvironment
+from .newton_backend import CableAsset, CablePart
 
 
 @wp.kernel
@@ -51,7 +51,7 @@ def integrate_history(kappa, times, stiffness, tau, initial=None):
     return moment
 
 
-class SLSCableEnvironment(CableEnvironment):
+class SLSCablePart(CablePart):
     def _configure_builder(self, builder):
         newton.solvers.SolverVBD.register_custom_attributes(builder)
 
@@ -147,9 +147,4 @@ class SLSCableEnvironment(CableEnvironment):
 
 
 class SLSCableAsset(CableAsset):
-    environment_type = SLSCableEnvironment
-
-    def create_environment(self, template, parameter_values, experiment_settings):
-        return self.environment_type(
-            template, parameter_values, experiment_settings, self.config
-        )
+    part_type = SLSCablePart

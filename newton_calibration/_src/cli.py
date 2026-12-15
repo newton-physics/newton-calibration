@@ -28,7 +28,8 @@ def main() -> int:
         default=Path("workspace"),
         help="root directory for isolated tuning runs (default: workspace)",
     )
-    demo.add_argument("--capacity", type=int, default=4)
+    demo.add_argument("--worlds", type=int, help="maximum candidates per batch environment")
+    demo.add_argument("--workers", type=int, help="use independent CPU simulations with this many workers per batch")
     demo.add_argument("--gl", action="store_true")
     demo.add_argument("--headless-gl", action="store_true")
     demo.add_argument("--gl-frames", type=int)
@@ -40,7 +41,7 @@ def main() -> int:
         return 0
     from .examples import make_tuning  # noqa: PLC0415
 
-    tuning = make_tuning(args.case, args.workspace, optimizer=args.optimizer, capacity=args.capacity)
+    tuning = make_tuning(args.case, args.workspace, optimizer=args.optimizer, worlds=args.worlds, workers=args.workers)
     result = tuning.run()
     print(json.dumps(plain(result), indent=2, ensure_ascii=False))
     if args.gl or args.headless_gl:

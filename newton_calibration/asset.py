@@ -3,6 +3,6 @@
 
 """Deprecated compatibility imports; import these objects from newton_calibration."""
 
-from ._src.asset import Asset, BatchEnvironment, Environment, SimulationError
+from ._src.asset import Asset, BatchEnvironment, SimulationError
 
-__all__ = ["Asset", "BatchEnvironment", "Environment", "SimulationError"]
+__all__ = ["Asset", "BatchEnvironment", "SimulationError"]
