@@ -1,0 +1,233 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 The Newton Developers
+# SPDX-License-Identifier: Apache-2.0
+
+# G1 29-DoF world-model SysID configuration (50 Hz FlashNeRD + Huber SysID).
+
+system:
+  name: g1
+  # Designated local USD path (or override with --base-usd isaaclab_assets.robots.unitree:G1_29DOF_CFG).
+  base_usd: "../assets/g1_usd/g1_29dof/g1_29dof.usda"
+  usd_variants:
+    Physics: mujoco
+  floating_base: true
+  bodies:
+    - pelvis
+    - left_hip_pitch_link
+    - left_hip_roll_link
+    - left_hip_yaw_link
+    - left_knee_link
+    - left_ankle_pitch_link
+    - left_ankle_roll_link
+    - right_hip_pitch_link
+    - right_hip_roll_link
+    - right_hip_yaw_link
+    - right_knee_link
+    - right_ankle_pitch_link
+    - right_ankle_roll_link
+    - waist_yaw_link
+    - waist_roll_link
+    - torso_link
+    - left_shoulder_pitch_link
+    - left_shoulder_roll_link
+    - left_shoulder_yaw_link
+    - left_elbow_link
+    - left_wrist_roll_link
+    - left_wrist_pitch_link
+    - left_wrist_yaw_link
+    - right_shoulder_pitch_link
+    - right_shoulder_roll_link
+    - right_shoulder_yaw_link
+    - right_elbow_link
+    - right_wrist_roll_link
+    - right_wrist_pitch_link
+    - right_wrist_yaw_link
+  joints:
+    - left_hip_pitch_joint
+    - left_hip_roll_joint
+    - left_hip_yaw_joint
+    - left_knee_joint
+    - left_ankle_pitch_joint
+    - left_ankle_roll_joint
+    - right_hip_pitch_joint
+    - right_hip_roll_joint
+    - right_hip_yaw_joint
+    - right_knee_joint
+    - right_ankle_pitch_joint
+    - right_ankle_roll_joint
+    - waist_yaw_joint
+    - waist_roll_joint
+    - waist_pitch_joint
+    - left_shoulder_pitch_joint
+    - left_shoulder_roll_joint
+    - left_shoulder_yaw_joint
+    - left_elbow_joint
+    - left_wrist_roll_joint
+    - left_wrist_pitch_joint
+    - left_wrist_yaw_joint
+    - right_shoulder_pitch_joint
+    - right_shoulder_roll_joint
+    - right_shoulder_yaw_joint
+    - right_elbow_joint
+    - right_wrist_roll_joint
+    - right_wrist_pitch_joint
+    - right_wrist_yaw_joint
+
+solver:
+  njmax: 500
+  nconmax: 128
+  cone: pyramidal
+  integrator: implicitfast
+  use_mujoco_contacts: true
+  num_substeps: 1
+  use_cuda_graph: true
+  env_spacing: 0.0
+  rigid_linear_damping: 0.0
+  rigid_angular_damping: 0.0
+  self_collision_enabled: false
+
+actuators:
+  # Nominal G1 motor specs (NATURAL_FREQ = 20*pi rad/s, DAMPING_RATIO = 2.0 -> kd = 4 * A * 20*pi).
+  pattern_specs:
+    hip_pitch:      {effort: 88.0,  armature: 0.010177520, kd: 2.55789056}
+    hip_roll:       {effort: 139.0, armature: 0.025101925, kd: 6.30879938}
+    hip_yaw:        {effort: 88.0,  armature: 0.010177520, kd: 2.55789056}
+    knee:           {effort: 139.0, armature: 0.025101925, kd: 6.30879938}
+    ankle_pitch:    {effort: 50.0,  armature: 0.007219450, kd: 1.81444985}
+    ankle_roll:     {effort: 50.0,  armature: 0.007219450, kd: 1.81444985}
+    waist_yaw:      {effort: 88.0,  armature: 0.010177520, kd: 2.55789056}
+    waist_roll:     {effort: 50.0,  armature: 0.007219450, kd: 1.81444985}
+    waist_pitch:    {effort: 50.0,  armature: 0.007219450, kd: 1.81444985}
+    shoulder_pitch: {effort: 25.0,  armature: 0.003609725, kd: 0.90722493}
+    shoulder_roll:  {effort: 25.0,  armature: 0.003609725, kd: 0.90722493}
+    shoulder_yaw:   {effort: 25.0,  armature: 0.003609725, kd: 0.90722493}
+    elbow:          {effort: 25.0,  armature: 0.003609725, kd: 0.90722493}
+    wrist_roll:     {effort: 25.0,  armature: 0.003609725, kd: 0.90722493}
+    wrist_pitch:    {effort: 5.0,   armature: 0.004250000, kd: 1.06814150}
+    wrist_yaw:      {effort: 5.0,   armature: 0.004250000, kd: 1.06814150}
+
+controller:
+  type: tracking_policy
+  # Designated repository-relative paths under examples/wm_calibration/g1/assets/ (CLI overrides supported).
+  policy_checkpoint: "../assets/policy.pt"
+  mjcf_path: "../assets/g1_description/g1_29dof.xml"
+  motions_dir: "../assets/lafan1_g1"
+  clip_tail_steps: 2
+  heldout_clips:
+    - walk1_subject1
+    - run1_subject2
+    - dance2_subject1
+    - jumps1_subject1
+
+wm_sim:
+  physics_dt: 0.002
+  control_dt: 0.02
+  record_dt: 0.02
+  episodes_per_config: 4
+  num_envs: 1088
+  seed: 0
+  device: cuda:0
+  log_every: 1000
+
+sysid_sim:
+  physics_dt: 0.002
+  control_dt: 0.02
+  record_dt: 0.02
+  episodes_per_target: 40
+  heldout_count: 4
+  num_envs: 40
+  seed: 0
+  device: cuda:0
+  log_every: 1000
+
+world_model:
+  model_dt: 0.02
+  window: 32
+  batch_size: 2048
+  training_mode: one_step
+  optimizer: muon
+  lr: 0.002
+  weight_decay: 0.01
+  lr_schedule: cosine
+  warmup_updates: 0
+  min_lr_ratio: 0.0
+  noise: 0.1
+  error_kind: absolute
+  grad_clip_norm: 1.0
+  max_updates: 30000
+  fixed_steps: true
+  eval_every: 2000
+  progress_every: 500
+  patience: 5
+  min_improvement: 0.01
+  floor_scale: 1.0
+  error_floor_root: [0.003, 0.003, 0.003, 0.005, 0.005, 0.005, 0.02, 0.02, 0.02, 0.05, 0.05, 0.05]
+  error_floor_joint_pos: 0.003
+  error_floor_joint_vel: 0.05
+  in_norm_eps: 1.0e-6
+  out_norm_eps: 1.0e-6
+  norm_max_count: 2.0e8
+  feature_limit: 10.0
+  norm_samples: 4000000
+  norm_chunk: 100000
+  norm_seed: 1
+  eval_seed: 12345
+  eval_batch: 2048
+  eval_horizons:
+    1: 2048
+    5: 2048
+    16: 2048
+    32: 1024
+  eval_window_count: 1024
+  eval_min_stride: 50
+  smoke_eval_windows: 8
+  prefetch_workers: 4
+  prefetch_queue_size: 8
+  preload_limit_gb: 4.0
+  amp_dtype: bfloat16
+  temporal_attention_spans: [4, 4, 4, 4]
+  head_count: 8
+  head_dim: 64
+  ffn_dim: 1024
+  readout_hidden_dim: 256
+  contact_probes:
+    ground_normal: [0.0, 0.0, 1.0]
+    ground_offset: 0.0
+    touch_distance: 0.02
+    spheres:
+      - {body: left_ankle_roll_link,  point: [-0.05,  0.025, -0.03], radius: 0.005}
+      - {body: left_ankle_roll_link,  point: [-0.05, -0.025, -0.03], radius: 0.005}
+      - {body: left_ankle_roll_link,  point: [ 0.12,  0.030, -0.03], radius: 0.005}
+      - {body: left_ankle_roll_link,  point: [ 0.12, -0.030, -0.03], radius: 0.005}
+      - {body: right_ankle_roll_link, point: [-0.05,  0.025, -0.03], radius: 0.005}
+      - {body: right_ankle_roll_link, point: [-0.05, -0.025, -0.03], radius: 0.005}
+      - {body: right_ankle_roll_link, point: [ 0.12,  0.030, -0.03], radius: 0.005}
+      - {body: right_ankle_roll_link, point: [ 0.12, -0.030, -0.03], radius: 0.005}
+  seed: 0
+
+sysid:
+  steps: 800
+  batch_size: 512
+  imagine_steps: 16
+  lr: 0.01
+  loss_type: huber
+  huber_delta: 2.0
+  grad_clip_norm: 10.0
+  prior_weight: 1.0
+  prior_blocks: []
+  adam_betas: [0.9, 0.999]
+  adam_epsilon: 1.0e-8
+  eval_every: 25
+  development_windows: 288
+  dev_grid_step: 40
+  sensor_only: true
+  chunk_size: 512
+  seed: 0
+
+evaluation:
+  open_window_control_steps: 256
+  open_score_control_steps: 100
+  rotations: 3
+  heldout_count: 4
+  nerd_batch_size: 256
+  preload_limit_gb: 4.0
+  device: cuda:0

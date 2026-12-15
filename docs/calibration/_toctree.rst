@@ -12,6 +12,7 @@
    Calibration workflow <calibration-guide>
    User guide <user-guide>
    Integration guide <integration-guide>
+   World-model calibration <world-model-calibration>
    Capabilities and limits <implementation-status>
    Publishing results <publishing-results>
    Codex skills <codex-skills>
