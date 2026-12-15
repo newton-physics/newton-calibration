@@ -1,0 +1,13 @@
+{
+  "schema": "newton-calibration-asset/1",
+  "asset_type": "__main__.ReleaseCableAsset",
+  "parameters": {
+    "fast_stiffness": 0.007163334568681298,
+    "fast_tau_s": 0.11574702599376203,
+    "slow_stiffness": 0.002155787418120597,
+    "slow_tau_s": 5.6043532124300395
+  },
+  "config": {
+    "workers": 16
+  }
+}

@@ -5,8 +5,6 @@ cache-dir = ".cache/ruff"
 line-length = 120
 indent-width = 4
 target-version = "py311"
-# Preserve archived adapter snapshots and their recorded hashes.
-extend-exclude = ["examples/cable_calibration/backends"]
 
 [lint]
 select = [

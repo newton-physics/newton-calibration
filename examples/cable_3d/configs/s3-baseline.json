@@ -1,0 +1,4 @@
+{
+ "source": "REPORT.md section 10.4 working spectrum: slow branch 1.5e-3 N m^2 / 4 s (creep tails); fast branch the remainder to the release-frequency EI 8.9e-3 with the S2 relaxed EI 3.10e-3 (4.3e-3 N m^2), tau 0.2 s (between 0.1 s, best at 0.30 m, and 0.3 s, best at 0.50 m, in the pre-fit prediction)",
+ "parameters": {"fast_stiffness": 0.0043, "fast_tau_s": 0.2, "slow_stiffness": 0.0015, "slow_tau_s": 4.0}
+}

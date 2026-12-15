@@ -1,0 +1,234 @@
+{
+ "run_id": "20261123T181216Z-6e206e25",
+ "code_commit": "797e4d1",
+ "acceptance": "unvalidated",
+ "termination_reason": "candidate_space_exhausted",
+ "best_candidate": {
+  "trial_id": "trial-00013-00002",
+  "objective": 69.12421444766065,
+  "max_error": 78.79206438042189,
+  "parameters": {
+   "fast_stiffness": 0.007163334568681298,
+   "fast_tau_s": 0.11574702599376203,
+   "slow_stiffness": 0.002155787418120597,
+   "slow_tau_s": 5.6043532124300395
+  }
+ },
+ "numerical_qualification": {
+  "mode": "refinement",
+  "scope": "declared_refinements",
+  "passed": true,
+  "probes": [
+   {
+    "template": "26780cf164d869274096",
+    "feature_difference_max": 0.0016106594204025881,
+    "passed": true
+   },
+   {
+    "template": "1af10061266b43a2ad99",
+    "feature_difference_max": 0.0011025698108121096,
+    "passed": true
+   },
+   {
+    "template": "bc3c39f1a85d1aa8fa60",
+    "feature_difference_max": 0.0019335332894099277,
+    "passed": true
+   }
+  ],
+  "tolerance": 0.0031974512403195065
+ },
+ "identifiability": {
+  "rank": 4,
+  "raw_dimension": 4,
+  "conclusive": true,
+  "threshold": 0.1711242432238619,
+  "singular_values": [
+   171.1242432238619,
+   67.26936948481907,
+   51.04672807151085,
+   21.06131469436494
+  ],
+  "scope": "local; not a proof of global uniqueness"
+ },
+ "training_retest": {
+  "passed": true,
+  "status": "evaluated",
+  "experiments": [
+   {
+    "experiment": "0.30m_roll0/take1",
+    "valid": true,
+    "point_rms_m": 0.013331945963674997,
+    "limit_m": 0.017,
+    "passed": true,
+    "objective": 59.246927726116674
+   },
+   {
+    "experiment": "0.30m_roll0/take2",
+    "valid": true,
+    "point_rms_m": 0.013613065440558644,
+    "limit_m": 0.017,
+    "passed": true,
+    "objective": 61.77185022964404
+   },
+   {
+    "experiment": "0.30m_roll0/take3",
+    "valid": true,
+    "point_rms_m": 0.013547332983735765,
+    "limit_m": 0.017,
+    "passed": true,
+    "objective": 61.176743657405
+   },
+   {
+    "experiment": "0.30m_roll180/take1",
+    "valid": true,
+    "point_rms_m": 0.007240557631726542,
+    "limit_m": 0.017,
+    "passed": true,
+    "objective": 17.475224939451156
+   },
+   {
+    "experiment": "0.30m_roll180/take2",
+    "valid": true,
+    "point_rms_m": 0.007232351760915889,
+    "limit_m": 0.017,
+    "passed": true,
+    "objective": 17.435637331207722
+   },
+   {
+    "experiment": "0.30m_roll180/take3",
+    "valid": true,
+    "point_rms_m": 0.005610325106011013,
+    "limit_m": 0.017,
+    "passed": true,
+    "objective": 10.491915931712493
+   },
+   {
+    "experiment": "0.30m_roll270/take1",
+    "valid": true,
+    "point_rms_m": 0.016866600239147128,
+    "limit_m": 0.017,
+    "passed": true,
+    "objective": 94.82740120906598
+   },
+   {
+    "experiment": "0.30m_roll270/take2",
+    "valid": true,
+    "point_rms_m": 0.014725664908414475,
+    "limit_m": 0.017,
+    "passed": true,
+    "objective": 72.28173566496982
+   },
+   {
+    "experiment": "0.30m_roll270/take3",
+    "valid": true,
+    "point_rms_m": 0.015848182793908254,
+    "limit_m": 0.017,
+    "passed": true,
+    "objective": 83.72163262304318
+   },
+   {
+    "experiment": "0.50m_roll0/take1",
+    "valid": true,
+    "point_rms_m": 0.013573039349529123,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 61.40913239462198
+   },
+   {
+    "experiment": "0.50m_roll0/take2",
+    "valid": true,
+    "point_rms_m": 0.013921731408718477,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 64.60486847216617
+   },
+   {
+    "experiment": "0.50m_roll0/take3",
+    "valid": true,
+    "point_rms_m": 0.0132246348968336,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 58.29698938484969
+   },
+   {
+    "experiment": "0.50m_roll90/take1",
+    "valid": true,
+    "point_rms_m": 0.026426798549835834,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 232.79189386453513
+   },
+   {
+    "experiment": "0.50m_roll90/take3",
+    "valid": true,
+    "point_rms_m": 0.018799382968541688,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 117.8055999992984
+   },
+   {
+    "experiment": "0.50m_roll180/take1",
+    "valid": true,
+    "point_rms_m": 0.017865335931693167,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 106.39007598408232
+   },
+   {
+    "experiment": "0.50m_roll180/take3",
+    "valid": true,
+    "point_rms_m": 0.013034920652498847,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 56.63638547231365
+   },
+   {
+    "experiment": "0.50m_roll270/take1",
+    "valid": true,
+    "point_rms_m": 0.013550976426628999,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 61.20965403835161
+   },
+   {
+    "experiment": "0.50m_roll270/take2",
+    "valid": true,
+    "point_rms_m": 0.010291942407668425,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 35.308026174254586
+   },
+   {
+    "experiment": "0.50m_roll270/take3",
+    "valid": true,
+    "point_rms_m": 0.011019761259992496,
+    "limit_m": 0.034,
+    "passed": true,
+    "objective": 40.47837940907713
+   }
+  ],
+  "limits": {
+   "approved_by_user": true,
+   "approved_on": "2026-11-23",
+   "take_point_rms_m_030": 0.017,
+   "take_point_rms_m_050": 0.034,
+   "numerical_gate_m": 0.001,
+   "basis": "per-take point RMS 0-2 s after release (20 Hz low-pass): twice the worst repeat spread of the release trajectories, rounded up (0.30 m 8.4 mm, 0.50 m 16.7 mm); no maximum-error gate. Numerical gate 1.0 mm per coordinate: about 3x the largest refinement difference measured at the baseline (dt/2 0.35, segment/2 0.28, quasi-static step/2 0.36 mm)."
+  }
+ },
+ "numerical_retest": [
+  {
+   "passed": true,
+   "feature_difference_max": 0.0014001271158619155
+  },
+  {
+   "passed": true,
+   "feature_difference_max": 0.00017811417084588957
+  },
+  {
+   "passed": true,
+   "feature_difference_max": 0.0024597332585372528
+  }
+ ],
+ "validation_status": "unvalidated"
+}

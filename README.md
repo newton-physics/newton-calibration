@@ -14,14 +14,14 @@ The goal is a collection of recipes: complete calibration workflows for typical 
 
 > **Pre-release.** This package has not had a release yet. The API, file formats and command line can change without notice.
 
-Start with a Newton XPBD box friction example, then connect your own measurements and model. The cable study shows how static and dynamic experiments guide parameter estimation and model refinement.
+Start with a Newton XPBD box friction example, then connect your own measurements and model. The cable study shows how static and dynamic motion-capture experiments guide parameter estimation, model refinement and validation.
 
 | Guide | Use it to |
 |---|---|
 | [Quick start](docs/quickstart.md) | Run a Newton calibration example, inspect the outputs, and connect your own observations and model |
 | [Calibration workflow](docs/calibration-guide.md) | Define the problem, design experiments, and investigate calibration failures |
 | [Integration guide](docs/integration-guide.md) | Connect the members, check the integration contracts, and read result files |
-| [Cable case study](examples/cable_calibration/README.md) | Follow the measured cable case, inspect its results, and reproduce the workflow |
+| [Cable case study](examples/cable_3d/README.md) | Follow the measured 3D cable case, inspect its results, and reproduce the workflow |
 
 ## Quickstart
 
@@ -45,23 +45,25 @@ Continue with the **[step-by-step quickstart](docs/quickstart.md)** to inspect t
 | Example | What it demonstrates | Start here |
 |---|---|---|
 | Sliding box · Newton XPBD | Fit one physical parameter against analytical evidence, check numerical accuracy, and validate at a held-out initial speed | [Run and inspect](docs/quickstart.md) · [Source](examples/box_friction_calibration/) |
-| Measured cable · Newton VBD | Use static shapes and release motion to fit parameters, interpret residuals, and refine the model | [Calibration workflow](docs/calibration-guide.md) · [Case study](examples/cable_calibration/README.md) |
+| Measured 3D cable · float64 reference rod, Newton VBD check | Use static shapes and release motion to fit parameters, interpret residuals, refine the model, and validate on held-out shapes | [Calibration workflow](docs/calibration-guide.md) · [Case study](examples/cable_3d/README.md) |
 
-### Cable release experiment
+### Measured 3D cable
 
-[![No-plug cable release: measured vertical motion compared with viscous and SLS models, with coordinate RMSE of 1.598 mm and 0.844 mm respectively](examples/cable_calibration/reports/cable_calibration_preview.png)](examples/cable_calibration/README.md)
+[![Vertical motion of the distal band during the first 2 s after release, measured and from the S3 model, for the take with the median training error at 0.30 m and at 0.50 m. At 0.30 m the model swings faster and decays more slowly than the measurement; at 0.50 m the two agree closely](examples/cable_3d/figures/release.png)](examples/cable_3d/README.md)
 
-The completed no-plug experiment compares viscous bending damping (B*) with a standard linear solid (SLS) model (C), using the same observations and objective. Coordinate RMSE decreases from **1.598 mm to 0.844 mm** over the scored x/z channels. These are errors on the fitting recording; the archived run's formal outcome remains `rejected_validation`.
+A 1.405 m network cable is clamped horizontally and tracked at 120 Hz by motion capture at 0.30, 0.40 and 0.50 m free length and four clamp rolls, each repeat re-clamped. Stage S2 fits the static shapes: bending and twist stiffness, rest curvature and clamp orientation, on a float64 reference rod. Fitted on the 0.30 and 0.50 m takes, it passed validation on the 12 static 0.40 m shapes: blind before a later clamp-tilt change, and as a consistency check after it. Stage S3 adds a fast and a slow viscoelastic (Maxwell) branch and fits the motion after a hand release; all 19 training takes pass their limits, but at 0.30 m the model damps the swing at about half the measured rate. Experiments in a second session rule out the lift amplitude, the hand release and clamp motion as causes, so the gap belongs to the material model; they also show that the 0.30 m swing frequency depends on the clamping. S3 has no independent validation yet, and both runs are recorded as `unvalidated` by the lifecycle, whose validation is external.
 
-The [case study](examples/cable_calibration/README.md) explains the experimental conditions, model changes, numerical checks, and limits of these results. It also includes the measured data, archived predictions, and solver setup. View the [English report](examples/cable_calibration/reports/cable_calibration_en.html) or [Chinese report](examples/cable_calibration/reports/cable_calibration_zh.html) using the [local preview instructions](docs/publishing-results.md).
+The result is an equivalent model for this cable and this clamp, not a transferable material constant. The [case study](examples/cable_3d/README.md) explains the experiments, models, numerical checks and limits; the [specification](examples/cable_3d/TUNING-SPEC.md) records every decision and run. The processed observations, configurations and archived run records are bundled; raw captures are not.
 
-To check the archived cable scores on CPU with the core dependencies installed:
+To check the archived cable results on CPU (needs the `rod` extra: JAX, Python 3.12 or later):
 
 ```bash
-python -m examples.cable_calibration.verify
+python -m pip install -e ".[cma,cable,rod]"
+python -m examples.cable_3d.verify   # seconds, no simulation
+python -m examples.cable_3d.replay   # a few minutes, re-simulates selected takes
 ```
 
-This command re-scores saved traces without starting Newton. For lightweight sliding and oscillator demos using NumPy, see the [user guide](docs/user-guide.md).
+`verify` rebuilds both stages from the bundled data, requires the identities recorded by the original runs and re-scores the archived predictions; `replay` re-simulates the 0.40 m validation shapes and one release with the reference rods. For lightweight sliding and oscillator demos using NumPy, see the [user guide](docs/user-guide.md).
 
 ## How it works
 
@@ -84,9 +86,9 @@ The adapter owns model construction, parameter application, simulation, and obse
 ## Development
 
 ```bash
-python -m pip install -e ".[cma,dev]"
+python -m pip install -e ".[cma,cable,rod,dev]"
 python -m newton_calibration.tests
-python -m examples.cable_calibration.verify
+python -m examples.cable_3d.verify
 uvx pre-commit run -a
 ```
 

@@ -5,7 +5,7 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Capabilities and limits
 
-The core provides two synthetic systems and the [real cable example](../examples/cable_calibration/README.md). A successful synthetic calibration does not imply cable acceptance.
+The core provides two synthetic systems and the [real cable example](../examples/cable_3d/README.md). A successful synthetic calibration does not imply cable acceptance.
 
 ## Implemented
 

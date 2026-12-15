@@ -131,7 +131,7 @@ html_sidebars = {"**": ["sidebar-nav-bs.html"]}
 
 # -- Markdown links -----------------------------------------------------------
 
-# Relative link targets, such as ../examples/cable_calibration/README.md#setup.
+# Relative link targets, such as ../examples/cable_3d/README.md#5-running.
 _relative_link = re.compile(r"\]\((?!https?:|mailto:|#)([^)\s]+)\)")
 # GitHub anchors, such as <a id="ref-r1"></a>.
 _html_anchor = re.compile(r'<a id="([^"]+)"></a>')

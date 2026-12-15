@@ -1,0 +1,8 @@
+{
+ "approved_by_user": true,
+ "approved_on": "2026-11-23",
+ "take_point_rms_m_030": 0.017,
+ "take_point_rms_m_050": 0.034,
+ "numerical_gate_m": 0.001,
+ "basis": "per-take point RMS 0-2 s after release (20 Hz low-pass): twice the worst repeat spread of the release trajectories, rounded up (0.30 m 8.4 mm, 0.50 m 16.7 mm); no maximum-error gate. Numerical gate 1.0 mm per coordinate: about 3x the largest refinement difference measured at the baseline (dt/2 0.35, segment/2 0.28, quasi-static step/2 0.36 mm)."
+}
