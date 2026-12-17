@@ -31,7 +31,15 @@ python -m examples.cable_calibration.verify                                  # a
 uv run --extra cma --extra actuator --extra newton --extra dev -m newton_calibration.tests -k test_actuator_newton  # Newton, CUDA
 ```
 
-The CPU suite uses synthetic cases and archived cable evidence. Run new Newton simulations separately with the pinned solver and record the hardware and scope of validation.
+The CPU suite uses synthetic cases and archived cable evidence. The runner lists every skipped test with its reason; a skipped test verified nothing.
+
+```bash
+uv run --extra newton -m newton_calibration.tests -k test_newton_box_friction                # Newton XPBD on the CPU, about 2 min
+uv run --extra newton -m newton_calibration.tests -k test_featherstone_hinge                # Featherstone hinge tests on the CPU
+uv run --extra newton python scripts/ci/newton_runtime.py --expect-pinned                   # which Newton and Warp are imported
+```
+
+The Newton tests need the `newton` extra and are skipped without it. The `newton` job runs the XPBD and Featherstone tests on CPU against the pinned PyPI release. Run the actuator integration test separately on CUDA with the [actuator simulation dependencies](examples/actuator_calibration/README.md). The scheduled `Newton main compatibility` workflow runs the box-friction tests against the current Newton main; a failure there opens an issue and does not block pull requests. CI jobs pass `--expect-skips` with the skips they accept, so a newly skipped test fails the job. Run other Newton simulations separately with the pinned solver and record the hardware and scope of validation.
 
 ## Documentation
 
