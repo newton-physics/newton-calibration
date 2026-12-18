@@ -22,7 +22,17 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from .asset import Asset
-from .data import BatchResult, Episode, RunState, TrialBatch, TuningResult, identity, plain, write_json
+from .data import (
+    BatchResult,
+    Episode,
+    RunState,
+    TrialBatch,
+    TuningResult,
+    ValidationResult,
+    identity,
+    plain,
+    write_json,
+)
 from .decision import Decision
 from .evaluator import Evaluator
 from .evidence import Evidence, Experiment
@@ -54,7 +64,11 @@ class WorkStopped(Exception):
 class Tuning:
     """Pass the ten members to ``Tuning`` to run preparation, analysis, search,
     export/reload, retesting, and validation. Compose members and implement case adapters
-    for your application."""
+    for your application.
+
+    ``run()`` does the complete lifecycle. ``validate()`` checks ``asset`` on the
+    validation data without a search, and does not use ``parameters``, ``optimizer``,
+    or ``play``."""
 
     def __init__(
         self,
@@ -62,13 +76,13 @@ class Tuning:
         evidence: Evidence,
         asset: Asset,
         evaluator: Evaluator,
-        parameters: Parameters,
+        parameters: Parameters | None = None,
         rollout: Rollout,
-        optimizer: Optimizer,
+        optimizer: Optimizer | None = None,
         decision: Decision,
         validator: Validator,
         template: Template,
-        play: Play,
+        play: Play | None = None,
         workspace: str | os.PathLike[str] = "workspace",
         analysis_step: float = 0.03,
         rank_tolerance: float = 1e-3,
@@ -79,6 +93,9 @@ class Tuning:
         """Initialize the run.
 
         Args:
+            parameters: Required by ``run()``. Defaults to ``None``.
+            optimizer: Required by ``run()``. Defaults to ``None``.
+            play: Required by ``run()``. Defaults to ``None``.
             workspace: The parent directory for distinct run directories with timestamp and
                 random suffix. Defaults to ``"workspace"``.
             analysis_step: Finite-difference step in per-parameter normalized coordinates,
@@ -196,8 +213,6 @@ class Tuning:
         asset: Asset | None = None,
         template: Template | None = None,
     ) -> BatchResult:
-        self._check_locked()
-        asset, template = asset or self.asset, template or self.template
         if (
             len(trials.trial_ids) == 0
             or len(set(trials.trial_ids)) != len(trials.trial_ids)
@@ -213,6 +228,64 @@ class Tuning:
             (trial_id, self.parameters.as_dict(value) if valid else None)
             for trial_id, value, valid in zip(trials.trial_ids, values, within_bounds, strict=True)
         ]
+        return self._simulate(
+            requests,
+            values,
+            trials.search_values,
+            experiments,
+            purpose,
+            asset=asset or self.asset,
+            template=template or self.template,
+            parameter_space=self.parameters.parameter_space_id,
+        )
+
+    def _evaluate_asset(
+        self,
+        asset: Asset,
+        experiments: Sequence[Experiment],
+        purpose: str,
+        *,
+        template: Template | None = None,
+    ) -> BatchResult:
+        """Simulate ``asset`` with its ``baseline_parameters``.
+
+        After the search space is frozen, the values go through the search coordinates, as
+        the candidates of the search do. Otherwise the rollout receives them unchanged.
+        """
+        if self._parameter_lock:
+            # A candidate at a bound can reload just outside it; the reload tolerance limits the clamp.
+            bounds = self.parameters.bounds
+            trials = self._physical_trials(
+                np.clip([asset.baseline_parameters[k] for k in self.parameters.names], bounds[:, 0], bounds[:, 1]),
+                "validation",
+            )
+            return self.evaluate_batch(trials, experiments, purpose, asset=asset, template=template)
+        self._authorize(purpose, 1, experiments)
+        values = dict(asset.baseline_parameters)
+        return self._simulate(
+            [("validation-0", values)],
+            np.array([list(values.values())], dtype=np.float64),
+            np.empty((1, 0)),
+            experiments,
+            purpose,
+            asset=asset,
+            template=template or self.template,
+        )
+
+    def _simulate(
+        self,
+        requests: Sequence[tuple[str, dict[str, float] | None]],
+        values: np.ndarray,
+        search_values: np.ndarray,
+        experiments: Sequence[Experiment],
+        purpose: str,
+        *,
+        asset: Asset,
+        template: Template,
+        parameter_space: str | None = None,
+    ) -> BatchResult:
+        self._check_locked()
+        trial_ids = tuple(trial_id for trial_id, _ in requests)
         usage = self.state.budget_usage.setdefault(purpose, {"trials": 0, "rollouts": 0})
         usage["trials"] += len(requests)
         # Account all scheduled requests, even rejected or failed ones.
@@ -221,17 +294,17 @@ class Tuning:
         episodes = self.rollout.execute_batch(
             template, asset, requests, experiments, deadline=self._clock + self.decision.max_seconds
         )
-        scores = self.evaluator.score_batch(episodes, trials.trial_ids, experiments)
+        scores = self.evaluator.score_batch(episodes, trial_ids, experiments)
         result = BatchResult(
-            trials.trial_ids,
-            trials.search_values.copy(),
+            trial_ids,
+            search_values.copy(),
             values.copy(),
             *scores,
             episodes,
             {
                 **self.state.identity,
                 "template": template.template_id,
-                "parameter_space": self.parameters.parameter_space_id,
+                **({} if parameter_space is None else {"parameter_space": parameter_space}),
                 "asset": asset.asset_id,
             },
             purpose,
@@ -248,7 +321,7 @@ class Tuning:
                 ):
                     self.state.best_candidate = {
                         "trial_id": result.trial_ids[i],
-                        "parameters": self.parameters.as_dict(values[i]),
+                        "parameters": dict(requests[i][1]),
                         "objective": float(result.objectives[i]),
                         "max_error": float(result.metrics[i, 1]),
                         "batch_ref": str(artifact.relative_to(self.run_directory)),
@@ -277,7 +350,7 @@ class Tuning:
         rows = np.atleast_2d(np.asarray(values, dtype=np.float64))
         return TrialBatch(tuple(f"{prefix}-{i}" for i in range(len(rows))), self.parameters.encode(rows))
 
-    def prepare(self) -> None:
+    def _setup(self, settings: Mapping[str, Any]) -> None:
         if self._started:
             raise RuntimeError("each Tuning object runs once; construct another for a new run")
         self.workspace.mkdir(parents=True, exist_ok=True)
@@ -287,9 +360,7 @@ class Tuning:
         self._clock = time.monotonic()
         self.evidence.prepare()
         self.asset = self.asset.load_or_create()
-        if dict(self.asset.baseline_parameters) != self.parameters.as_dict(self.parameters.baseline):
-            raise ValueError("asset baseline and Parameters baseline disagree")
-        if set(self.parameters.names) & set(self.template.fixed_parameters):
+        if set(self.asset.baseline_parameters) & set(self.template.fixed_parameters):
             raise ValueError("calibrated and fixed parameter sets overlap")
         self.template.resolve()
         for e in self.evidence.train_data + self.evidence.validation_data:
@@ -309,21 +380,7 @@ class Tuning:
             "evaluation": self.evaluator.evaluation_id,
             "code": identity(package_sources),
         }
-        self.state.run_id = identity(
-            {
-                **self.state.identity,
-                "parameters": self.parameters.snapshot(),
-                "decision": self.decision,
-                "optimizer": type(self.optimizer).__name__,
-                "optimizer_config": _optimizer_config(self.optimizer),
-                "analysis": [
-                    self.analysis_step,
-                    self.rank_tolerance,
-                    self.allow_rank_reduction,
-                    self.orthogonalize,
-                ],
-            }
-        )
+        self.state.run_id = identity({**self.state.identity, "decision": self.decision, **settings})
         self.state.template_snapshot = self.template.snapshot()
         versions = {
             "python": platform.python_version(),
@@ -342,7 +399,7 @@ class Tuning:
                 "run_directory": str(self.run_directory),
                 "identity": self.state.identity,
                 "template": self.template.snapshot(),
-                "parameters": self.parameters.snapshot(),
+                "parameters": settings.get("parameters"),
                 "evidence": {
                     "train": self.evidence.train_data,
                     "validation": self.evidence.validation_data,
@@ -356,16 +413,51 @@ class Tuning:
                 "batch_records": "full" if self.record_traces else "summary",
             },
         )
-        baseline = self._physical_trials(self.parameters.baseline, "baseline")
-        self._baseline = self.evaluate_batch(baseline, self.evidence.train_data, "baseline")
-        if not self._baseline.valid_mask.all():
-            raise RuntimeError("baseline did not produce complete finite observations")
+
+    def _require_refinements(self) -> None:
         if self.template.qualification_mode == "refinement" and not self.template.refinements:
             self.state.analysis_reports["numerical"] = {
                 "passed": False,
                 "reason": "declare at least one numerical refinement",
             }
             raise ValueError("numerical qualification requires explicit refinement settings")
+
+    def _refined_template(self, change: Mapping[str, Mapping[str, Any]] | None) -> Template:
+        if change is None:
+            return self.template
+        refined = self.template.refined(change)
+        if (
+            refined.numeric_settings == self.template.numeric_settings
+            and refined.discretization == self.template.discretization
+        ):
+            raise ValueError("refinement must actually change numerical or discrete settings")
+        return refined
+
+    def prepare(self) -> None:
+        if self.parameters is None or self.optimizer is None or self.play is None:
+            raise ValueError("run() requires parameters, optimizer, and play")
+        self._setup(
+            {
+                "parameters": self.parameters.snapshot(),
+                "optimizer": type(self.optimizer).__name__,
+                "optimizer_config": _optimizer_config(self.optimizer),
+                "analysis": [
+                    self.analysis_step,
+                    self.rank_tolerance,
+                    self.allow_rank_reduction,
+                    self.orthogonalize,
+                ],
+            }
+        )
+        if not self.evidence.train_data:
+            raise ValueError("training observations required")
+        if dict(self.asset.baseline_parameters) != self.parameters.as_dict(self.parameters.baseline):
+            raise ValueError("asset baseline and Parameters baseline disagree")
+        baseline = self._physical_trials(self.parameters.baseline, "baseline")
+        self._baseline = self.evaluate_batch(baseline, self.evidence.train_data, "baseline")
+        if not self._baseline.valid_mask.all():
+            raise RuntimeError("baseline did not produce complete finite observations")
+        self._require_refinements()
         # Include representative points; qualification is never fed to the optimizer.
         anchors = np.stack(
             [
@@ -379,13 +471,7 @@ class Tuning:
         reports = []
         changes = (None,) if self.template.qualification_mode == "repeatability" else self.template.refinements
         for change in changes:
-            refined_template = self.template if change is None else self.template.refined(change)
-            if (
-                change is not None
-                and refined_template.numeric_settings == self.template.numeric_settings
-                and (refined_template.discretization == self.template.discretization)
-            ):
-                raise ValueError("refinement must actually change numerical or discrete settings")
+            refined_template = self._refined_template(change)
             refined = self.evaluate_batch(probes, self.evidence.train_data, "qualification", template=refined_template)
             good = bool(coarse.valid_mask.all() and refined.valid_mask.all())
             difference = float(np.abs(coarse.features - refined.features).max()) if good else None
@@ -527,6 +613,109 @@ class Tuning:
             return stop.reason
         raise RuntimeError("Decision must stop when fatal_error is set")
 
+    def _validate(self, asset: Asset, search_features: np.ndarray | None = None) -> str:
+        """Apply the validator and the numerical recheck to ``asset`` and return the acceptance.
+
+        Args:
+            asset: The asset to simulate with its ``baseline_parameters``.
+            search_features: Training features of the selected search candidate. With them,
+                the training experiments are retested first and the recheck compares their
+                repeated features with ``search_features``. Without them, the recheck
+                compares repeated features of the validation experiments with one nominal
+                evaluation. Defaults to ``None``.
+        """
+
+        def check(experiments: Sequence[Experiment], purpose: str) -> dict[str, Any]:
+            def evaluate(candidate: Asset, subset: Sequence[Experiment]) -> BatchResult:
+                if candidate is not asset:
+                    raise ValueError("validator cannot substitute the candidate asset")
+                result = self._evaluate_asset(asset, subset, purpose)
+                if purpose == "training_retest":
+                    self._replayed_episodes.extend(result.episode_records)
+                return result
+
+            return self.validator.validate(asset, experiments, evaluate)
+
+        self._require_refinements()
+        changes = (None,) if self.template.qualification_mode == "repeatability" else self.template.refinements
+        recheck_templates = [self._refined_template(change) for change in changes]
+        after_search = search_features is not None
+        recheck_data = self.evidence.train_data if after_search else self.evidence.validation_data
+        try:
+            if after_search:
+                training = check(recheck_data, "training_retest")
+                self.state.analysis_reports["training_retest"] = training
+                if not training["passed"]:
+                    return "rejected_training"
+            report = check(self.evidence.validation_data, "validation")
+            if after_search:
+                nominal = search_features
+            else:
+                nominal = self._evaluate_asset(asset, recheck_data, "validation").features[0]
+            # Retest under the explicitly selected qualification policy.
+            final_checks = []
+            for recheck_template in recheck_templates:
+                finer = self._evaluate_asset(asset, recheck_data, "validation", template=recheck_template)
+                error = float(np.abs(finer.features[0] - nominal).max())
+                final_checks.append(
+                    {
+                        "passed": bool(finer.valid_mask.all()) and error <= self.template.precision_tolerance,
+                        "feature_difference_max": error,
+                    }
+                )
+            report["numerical_retest"] = final_checks
+            report["qualification_mode"] = self.template.qualification_mode
+            report["passed"] = report["passed"] and all(c["passed"] for c in final_checks)
+            self.state.validation_report = report
+            if report["passed"]:
+                return "accepted"
+            if report["status"] == "unvalidated":
+                return "unvalidated"
+            if not all(c["passed"] for c in final_checks):
+                return "rejected_numerics"
+            return "rejected_validation"
+        except WorkStopped as stop:
+            self.state.validation_report = {
+                "passed": False,
+                "status": "incomplete",
+                "reason": stop.reason,
+            }
+            return "unvalidated"
+
+    def validate(self) -> ValidationResult:
+        """Validate ``asset`` on ``evidence.validation_data`` without a search.
+
+        The method simulates ``asset.baseline_parameters``, applies the validator to each
+        validation experiment, and repeats the simulation under the qualification policy
+        of the template. ``Decision`` budgets the work and the run directory records it.
+        The method does not use the training data, ``parameters``, ``optimizer``, or
+        ``play``, and it does not release the asset. Use a fresh instance for each call.
+        """
+        if self._started:
+            raise RuntimeError("Tuning objects cannot be run twice")
+        if not self.evidence.validation_data:
+            raise ValueError("validation experiments required")
+        acceptance = "run_failed"
+        try:
+            try:
+                self._setup({})
+                acceptance = self._validate(self.asset)
+            except Exception as error:
+                if not self._started:
+                    raise
+                self.state.termination_reason = self._failure(error)
+                if self.state.analysis_reports.get("numerical", {}).get("passed") is False:
+                    acceptance = "rejected_numerics"
+            self.state.phase = "completed"
+            self._save()
+            result = ValidationResult(
+                acceptance, self.state.validation_report, dict(self.state.identity), self.run_directory
+            )
+            write_json(self.run_directory / "result.json", result)
+            return result
+        finally:
+            self.rollout.close()
+
     def _finish(self) -> tuple[str, Path | None]:
         candidate = self.state.best_candidate
         if self.state.analysis_reports.get("numerical", {}).get("passed") is False:
@@ -558,70 +747,8 @@ class Tuning:
             "readback_rtol": rtol,
             "readback_atol": atol,
         }
-        # A candidate at a bound can reload just outside it; the tolerance check above limits the clamp.
-        bounds = self.parameters.bounds
-        trials = self._physical_trials(
-            np.clip([loaded.baseline_parameters[k] for k in self.parameters.names], bounds[:, 0], bounds[:, 1]),
-            "validation",
-        )
-
-        def evaluate(reloaded: Asset, experiments: Sequence[Experiment]) -> BatchResult:
-            if reloaded is not loaded:
-                raise ValueError("validator cannot substitute an unfrozen candidate")
-            return self.evaluate_batch(trials, experiments, "validation", asset=loaded)
-
-        def evaluate_training(reloaded: Asset, experiments: Sequence[Experiment]) -> BatchResult:
-            if reloaded is not loaded:
-                raise ValueError("training retest must use the reloaded candidate")
-            replay = self.evaluate_batch(trials, experiments, "training_retest", asset=loaded)
-            self._replayed_episodes.extend(replay.episode_records)
-            return replay
-
-        try:
-            training = self.validator.validate(loaded, self.evidence.train_data, evaluate_training)
-            self.state.analysis_reports["training_retest"] = training
-            if not training["passed"]:
-                return "rejected_training", None
-            report = self.validator.validate(loaded, self.evidence.validation_data, evaluate)
-            # Retest under the explicitly selected qualification policy.
-            final_checks = []
-            changes = (None,) if self.template.qualification_mode == "repeatability" else self.template.refinements
-            for change in changes:
-                finer = self.evaluate_batch(
-                    trials,
-                    self.evidence.train_data,
-                    "validation",
-                    asset=loaded,
-                    template=self.template if change is None else self.template.refined(change),
-                )
-                best_result, best_index = self._best
-                error = float(np.abs(finer.features[0] - best_result.features[best_index]).max())
-                final_checks.append(
-                    {
-                        "passed": bool(finer.valid_mask.all()) and error <= self.template.precision_tolerance,
-                        "feature_difference_max": error,
-                    }
-                )
-            report["numerical_retest"] = final_checks
-            report["qualification_mode"] = self.template.qualification_mode
-            report["passed"] = report["passed"] and all(c["passed"] for c in final_checks)
-            self.state.validation_report = report
-            acceptance = (
-                "accepted"
-                if report["passed"]
-                else "unvalidated"
-                if report["status"] == "unvalidated"
-                else "rejected_numerics"
-                if not all(c["passed"] for c in final_checks)
-                else "rejected_validation"
-            )
-        except WorkStopped as stop:
-            self.state.validation_report = {
-                "passed": False,
-                "status": "incomplete",
-                "reason": stop.reason,
-            }
-            acceptance = "unvalidated"
+        best_result, best_index = self._best
+        acceptance = self._validate(loaded, best_result.features[best_index])
         published = None
         if acceptance == "accepted":
             release = self.run_directory / "release"

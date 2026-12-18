@@ -3,6 +3,24 @@
 
 """Deprecated compatibility imports; import these objects from newton_calibration."""
 
-from ._src.data import BatchResult, DecisionResult, Episode, RunState, Trace, TrialBatch, TuningResult
+from ._src.data import (
+    BatchResult,
+    DecisionResult,
+    Episode,
+    RunState,
+    Trace,
+    TrialBatch,
+    TuningResult,
+    ValidationResult,
+)
 
-__all__ = ["BatchResult", "DecisionResult", "Episode", "RunState", "Trace", "TrialBatch", "TuningResult"]
+__all__ = [
+    "BatchResult",
+    "DecisionResult",
+    "Episode",
+    "RunState",
+    "Trace",
+    "TrialBatch",
+    "TuningResult",
+    "ValidationResult",
+]

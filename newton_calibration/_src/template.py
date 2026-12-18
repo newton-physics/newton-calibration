@@ -112,6 +112,8 @@ class Template:
     def freeze(self) -> Self:
         """``freeze()`` locks the configuration."""
         self.resolve()
+        if self._frozen:
+            return self
         for key in (
             "numeric_settings",
             "discretization",
