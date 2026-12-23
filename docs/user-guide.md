@@ -26,9 +26,10 @@ Run these commands from the repository root. On Windows, activate `.venv\Scripts
 | Extra | Purpose |
 |---|---|
 | no extra | NumPy, GridSearch, LevenbergMarquardt, headless scoring and USDA export |
-| newton | Tested Newton revision and Warp version for the box friction example and optional Featherstone tests |
+| newton | Pinned Newton and Warp releases from PyPI for the box friction example and optional Featherstone tests |
 | cma | CMA-ES optimizer |
 | gl | Pyglet playback of saved traces |
+| usd | Read exported USDA files with USD Python bindings in the CPU tests |
 | dev | Ruff, pre-commit and package build tools |
 | cable | SciPy for the optional real-cable simulator adapters; Newton is installed separately |
 | actuator | pandas, PyArrow, pydantic and OpenUSD for the actuator example's recordings and USD export; Newton and the MuJoCo solver are installed separately |
