@@ -193,3 +193,23 @@ class TuningResult:
     """Accepted ``release/asset.json`` path, otherwise ``None``."""
     run_directory: Path
     """Directory containing this run's records and results."""
+
+
+@dataclass(frozen=True)
+class ValidationResult:
+    """``Tuning.validate()`` returns a ``ValidationResult`` with four fields."""
+
+    acceptance: str
+    """``accepted``, ``rejected_validation``, ``rejected_numerics``, ``unvalidated``, or
+    ``run_failed``."""
+    report: dict[str, Any] | None
+    """The validation report. A complete report has ``passed``, ``status``, ``experiments``,
+    ``numerical_retest``, and ``qualification_mode``. When ``Decision`` stops the work,
+    the report has only ``passed``, ``status`` with the value ``incomplete``, and
+    ``reason``. ``None`` when ``acceptance`` is ``run_failed``, or when it is
+    ``rejected_numerics`` because the template declares no refinements."""
+    identity: dict[str, str]
+    """Asset, template, evidence, evaluation, and code identities. Empty when the run
+    failed before the identities were made."""
+    run_directory: Path
+    """Directory containing the records of this validation."""

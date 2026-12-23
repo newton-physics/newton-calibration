@@ -97,7 +97,7 @@ class Evidence:
 
     def __init__(
         self,
-        train_data: Iterable[Experiment],
+        train_data: Iterable[Experiment] = (),
         validation_data: Iterable[Experiment] = (),
         *,
         sources: Mapping[str, Any] | None = None,
@@ -105,7 +105,8 @@ class Evidence:
         """Initialize the evidence.
 
         Args:
-            train_data: At least one experiment for analysis and search.
+            train_data: Experiments for analysis and search. ``Tuning.run()`` requires at
+                least one. Defaults to ``()``.
             validation_data: Held-out experiments for individual evaluation after freezing
                 the candidate. Defaults to ``()``.
             sources: Provenance for data versions, processing protocols, and
@@ -123,8 +124,8 @@ class Evidence:
         ``Evidence``, call ``prepare()``, and inspect ``train_data``, ``validation_data``,
         and ``fingerprint()``.
         """
-        if not self.train_data:
-            raise ValueError("training observations required")
+        if not self.train_data and not self.validation_data:
+            raise ValueError("observations required")
         self.train_data = tuple(x.normalized() for x in self.train_data)
         self.validation_data = tuple(x.normalized() for x in self.validation_data)
         all_data = self.train_data + self.validation_data
