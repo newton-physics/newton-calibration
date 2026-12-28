@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 header:
+  # Skill headers follow required YAML front matter, including descriptions.
+  license-location-threshold: 2048
   license:
     spdx-id: Apache-2.0
     copyright-owner: The Newton Developers
@@ -21,6 +23,8 @@ header:
     # These are retained software example fixtures, including their reports.
     - "examples/cable_calibration/data/asset.md"
     - "examples/cable_calibration/reports/*.html"
+    # The review skill is adapted from Newton's Apache-2.0 sources.
+    - ".agents/skills/**/SKILL.md"
 
   # Local environments, build products, and run outputs are not project source.
   paths-ignore:

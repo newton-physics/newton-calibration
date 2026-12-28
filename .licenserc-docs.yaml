@@ -38,6 +38,8 @@ header:
     - "examples/cable_calibration/solver/NEWTON-LICENSE.md"
     - "examples/cable_calibration/data/asset.md"
     - "examples/cable_calibration/reports/*.html"
+    # The review skill keeps the Apache-2.0 terms of its Newton source.
+    - ".agents/skills/**/SKILL.md"
 
   language:
     reStructuredText:
