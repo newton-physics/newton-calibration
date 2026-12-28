@@ -41,6 +41,7 @@ class TestContracts(unittest.TestCase):
         with self.assertRaises(AttributeError):
             template.fixed_parameters = {}
         self.assertTrue(template.template_id)
+        self.assertIs(template.freeze(), template)
 
     def test_evidence_rejects_same_acquisition_group_across_splits(self):
         a = Experiment("a", "same_capture", np.array([[1.0]]))

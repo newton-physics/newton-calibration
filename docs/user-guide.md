@@ -59,7 +59,7 @@ supported core API:
 
 | Purpose | Public objects |
 |---|---|
-| Lifecycle and result | `Tuning`, `TuningResult`, `RunState` |
+| Lifecycle and result | `Tuning`, `TuningResult`, `ValidationResult`, `RunState` |
 | Evidence and observations | `Evidence`, `Experiment`, `Trace`, `Episode` |
 | Simulation | `Asset`, `Environment`, `BatchEnvironment`, `SimulationError`, `Template`, `Rollout` |
 | Search and evaluation | `Parameter`, `Parameters`, `Optimizer`, `GridSearch`, `CMAES`, `LevenbergMarquardt`, `Evaluator`, `TrialBatch`, `BatchResult` |
@@ -98,6 +98,23 @@ print(result.asset_path)
 ```
 
 Use a fresh instance for each run. Do not call `prepare()` followed by `run()` on the same instance: preparation already executes baseline and numerical qualification and starts the lifecycle.
+
+To check an existing asset against data without a search, call `Tuning.validate()`. It simulates the asset with its own parameter values on the validation experiments, applies the validator and the numerical recheck, and returns a `ValidationResult`. It needs no `Parameters`, `Optimizer` or `Play`, and it does not use the training data:
+
+```python
+result = Tuning(
+    evidence=Evidence(validation_data=experiments),
+    asset=asset,
+    template=template,
+    validator=validator,
+    evaluator=Evaluator(),
+    rollout=Rollout(),
+    decision=Decision(),
+).validate()
+print(result.acceptance)
+print(result.report)
+print(result.run_directory)
+```
 
 `Tuning.sensitivity()` and `Tuning.identifiability()` belong to this lifecycle; they are not separate scheduler objects. Rank deficiency normally stops the task as inconclusive. Opting into rank reduction restricts the searchable combinations and fixes unidentifiable directions; it does not identify every original physical parameter.
 

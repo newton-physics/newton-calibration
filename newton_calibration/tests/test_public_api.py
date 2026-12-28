@@ -19,7 +19,16 @@ class TestPublicAPI(TempPathTestCase):
         """Keep core imports stable and expose Episode for custom rollouts."""
         exports = {
             "asset": ("Asset", "BatchEnvironment", "Environment", "SimulationError"),
-            "data": ("BatchResult", "DecisionResult", "Episode", "RunState", "Trace", "TrialBatch", "TuningResult"),
+            "data": (
+                "BatchResult",
+                "DecisionResult",
+                "Episode",
+                "RunState",
+                "Trace",
+                "TrialBatch",
+                "TuningResult",
+                "ValidationResult",
+            ),
             "decision": ("Decision",),
             "evaluator": ("Evaluator",),
             "evidence": ("Evidence", "Experiment"),

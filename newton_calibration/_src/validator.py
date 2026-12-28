@@ -30,6 +30,10 @@ class Validator:
     Each experiment report also lists the RMSE and maximum absolute error of every
     observation channel in reference units. These diagnostics show a channel that a pooled
     objective hides; they do not affect acceptance.
+
+    ``Tuning`` writes the validator class and its instance attributes to ``resolved.json``
+    and includes them in the run ID. Keep the attributes of a custom validator
+    JSON-serializable. A callable attribute is recorded by its qualified name.
     """
 
     def __init__(

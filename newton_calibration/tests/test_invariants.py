@@ -172,6 +172,34 @@ class TestInvariants(TempPathTestCase):
         self.assertIsNone(result.asset_path)
         self.assertFalse((tuning.run_directory / "release").exists())
 
+    def test_timeout_after_the_search_cannot_publish(self):
+        """Report ``unvalidated`` and release nothing when the reloaded asset reaches the deadline."""
+        tuning = make_tuning("sliding", self.tmp_path / "timeout", optimizer="grid")
+        reload = tuning.asset.reload
+
+        def reload_with_timeout(path):
+            loaded = reload(path)
+            create = loaded.create_environment
+
+            def create_environment_with_timeout(template, values, settings):
+                environment = create(template, values, settings)
+
+                def run(*args, **kwargs):
+                    raise TimeoutError("deadline")
+
+                environment.run = run
+                return environment
+
+            loaded.create_environment = create_environment_with_timeout
+            return loaded
+
+        tuning.asset.reload = reload_with_timeout
+        result = tuning.run()
+        self.assertEqual(result.acceptance, "unvalidated")
+        self.assertEqual(tuning.state.validation_report["reason"], "time_budget_exhausted")
+        self.assertIsNone(result.asset_path)
+        self.assertFalse((tuning.run_directory / "release").exists())
+
     def test_failed_numerical_qualification_is_rejected(self):
         tuning = make_tuning("oscillator", self.tmp_path / "coarse", optimizer="grid")
         tuning.template.numeric_settings["dt"] = 0.5

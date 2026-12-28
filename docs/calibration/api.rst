@@ -35,6 +35,7 @@ API Reference
    TrialBatch
    Tuning
    TuningResult
+   ValidationResult
    Validator
 
 Source files
