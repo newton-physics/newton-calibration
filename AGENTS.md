@@ -27,15 +27,19 @@ The default Ruff checks use the shared Newton profile in `ruff-newton.toml`.
 ```bash
 uv run --extra cma --extra dev -m newton_calibration.tests
 uv run --extra cma --extra dev -m newton_calibration.tests -k test_workflow  # matching tests
+uv run --extra cma --extra cable --extra actuator --extra usd --extra dev -m newton_calibration.tests --start-directory examples  # example tests
+uv run --extra dev -m newton_calibration.tests --start-directory scripts/tests  # tests of the repository scripts and skills
 python -m examples.cable_calibration.verify                                  # archived cable scoring, CPU
-uv run --extra cma --extra actuator --extra newton --extra dev -m newton_calibration.tests -k test_actuator_newton  # Newton, CUDA
+uv run --extra cma --extra actuator --extra newton --extra dev -m newton_calibration.tests --start-directory examples -k test_actuator_newton  # Newton, CUDA
 ```
+
+`newton_calibration/tests/` holds the tests of the core package only. The tests of an example are in `examples/<name>/tests/`, and the tests of the repository scripts and of the skills are in `scripts/tests/`. Each `tests` folder needs an `__init__.py`; discovery does not enter a folder without one. Name a test file that needs Newton `test_*_newton.py`; the `newton` job selects these files by name.
 
 The CPU suite uses synthetic cases and archived cable evidence. The runner lists every skipped test with its reason; a skipped test verified nothing.
 
 ```bash
-uv run --extra newton -m newton_calibration.tests -k test_newton_box_friction                # Newton XPBD on the CPU, about 2 min
-uv run --extra newton -m newton_calibration.tests -k test_featherstone_hinge                # Featherstone hinge tests on the CPU
+uv run --extra newton -m newton_calibration.tests --start-directory examples -k test_box_friction_newton  # Newton XPBD on the CPU, about 2 min
+uv run --extra newton -m newton_calibration.tests -k test_featherstone_hinge_newton         # Featherstone hinge tests on the CPU
 uv run --extra newton python scripts/ci/newton_runtime.py --expect-pinned                   # which Newton and Warp are imported
 ```
 

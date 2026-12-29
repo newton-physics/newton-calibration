@@ -493,7 +493,7 @@ class TestIdentifiedLayer(TempPathTestCase):
     def test_identified_layer_authors_usd_units_and_relocates(self):
         """Author identified values in USD units and relocate the layer on release."""
 
-        from pxr import Sdf, Usd, UsdPhysics
+        from pxr import Sdf, Usd, UsdPhysics  # noqa: PLC0415
 
         from examples.actuator_calibration.usd_layer import (  # noqa: PLC0415 (needs OpenUSD)
             relocate_layer,
@@ -549,7 +549,7 @@ class TestIdentifiedLayer(TempPathTestCase):
     def test_export_authors_quantities_fixed_by_equal_bounds(self):
         """Export quantities fixed by equal bounds together with the calibrated ones."""
 
-        from pxr import Usd, UsdPhysics
+        from pxr import Usd, UsdPhysics  # noqa: PLC0415
 
         from examples.actuator_calibration.asset import ArticulationAsset  # noqa: PLC0415 (needs OpenUSD)
 

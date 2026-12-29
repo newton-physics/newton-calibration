@@ -59,4 +59,9 @@ repos:
         language: pygrep
         entry: patch\.dict\s*\((?:\s*|[^()]*\bin_dict\s*=\s*)["']?sys\.modules\b
         args: [--multiline]
+        files: ^(newton_calibration|examples/[^/]+|scripts)/tests/.*\.py$
+      - id: core-tests-only
+        name: keep tests of examples and scripts out of newton_calibration/tests/
+        language: pygrep
+        entry: ^\s*(from|import)\s+(examples|scripts)\b|import_module\(\s*["'](examples|scripts)\b
         files: ^newton_calibration/tests/.*\.py$

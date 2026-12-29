@@ -87,6 +87,8 @@ The adapter owns model construction, parameter application, simulation, and obse
 ```bash
 python -m pip install -e ".[cma,dev]"
 python -m newton_calibration.tests
+python -m newton_calibration.tests --start-directory examples
+python -m newton_calibration.tests --start-directory scripts/tests
 python -m examples.cable_calibration.verify
 uvx pre-commit run -a
 ```

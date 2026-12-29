@@ -237,6 +237,8 @@ These CLI commands run a new demo, then display saved comparison traces. Playbac
 
 ```bash
 python -m newton_calibration.tests
+python -m newton_calibration.tests --start-directory examples
+python -m newton_calibration.tests --start-directory scripts/tests
 python -m examples.cable_calibration.verify
 ruff check newton_calibration examples/cable_calibration/run.py examples/cable_calibration/verify.py
 ```

@@ -34,7 +34,7 @@ WINDOW_S = 8.0
 def _cuda_device():
     if MISSING:
         return None
-    import warp as wp
+    import warp as wp  # noqa: PLC0415
 
     return "cuda:0" if wp.get_cuda_device_count() > 0 else None
 

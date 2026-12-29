@@ -93,11 +93,11 @@ jobs:
 
       - name: Build and step the Newton adapter
         id: interface
-        run: uv run --no-sync -m newton_calibration.tests -k test_adapter_builds_and_steps --expect-skips ""
+        run: uv run --no-sync -m newton_calibration.tests --start-directory examples -k test_adapter_builds_and_steps --expect-skips ""
 
       - name: XPBD box-friction calibration (CPU, float32)
         id: calibration
-        run: uv run --no-sync -m newton_calibration.tests -k TestNewtonBoxFriction. --expect-skips ""
+        run: uv run --no-sync -m newton_calibration.tests --start-directory examples -k TestNewtonBoxFriction. --expect-skips ""
 
       - name: Summarize the calibration result
         if: ${{ !cancelled() }}

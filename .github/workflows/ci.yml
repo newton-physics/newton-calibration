@@ -22,7 +22,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      EXPECTED_SKIPS: "newton_calibration.tests.test_newton_box_friction.*,newton_calibration.tests.test_featherstone_hinge.*,newton_calibration.tests.test_actuator_newton.*"
+      # Tests that need Newton are in files named test_*_newton.py. The newton job runs them.
+      CORE_SKIPS: "newton_calibration.tests.test_*_newton.*"
+      EXAMPLE_SKIPS: "examples.*.tests.test_*_newton.*"
     strategy:
       fail-fast: false
       matrix:
@@ -51,14 +53,17 @@ jobs:
       # The newton job covers XPBD and Featherstone. The actuator integration test requires CUDA.
       - name: Core behavior
         if: matrix.python != '3.12'
-        run: uv run --no-sync -m newton_calibration.tests --expect-skips "$EXPECTED_SKIPS"
+        run: |
+          uv run --no-sync -m newton_calibration.tests --expect-skips "$CORE_SKIPS"
+          uv run --no-sync -m newton_calibration.tests --start-directory examples --expect-skips "$EXAMPLE_SKIPS"
       - name: Core behavior with coverage
         if: matrix.python == '3.12'
         env:
           # sys.monitoring coverage core: avoids settrace overhead in unmeasured code
           COVERAGE_CORE: "sysmon"
         run: |
-          uv run --no-sync -m coverage run -m newton_calibration.tests --expect-skips "$EXPECTED_SKIPS"
+          uv run --no-sync -m coverage run -m newton_calibration.tests --expect-skips "$CORE_SKIPS"
+          uv run --no-sync -m coverage run --append -m newton_calibration.tests --start-directory examples --expect-skips "$EXAMPLE_SKIPS"
           uv run --no-sync -m coverage report
           uv run --no-sync -m coverage report --format=markdown >> "$GITHUB_STEP_SUMMARY"
       - name: Write coverage XML
@@ -72,6 +77,8 @@ jobs:
           path: coverage.xml
           retention-days: 1
           overwrite: true
+      - name: Repository scripts and skills
+        run: uv run --no-sync -m newton_calibration.tests --start-directory scripts/tests --expect-skips ""
       - name: Archived evidence
         run: uv run --no-sync -m examples.cable_calibration.verify
       - name: Synthetic calibration demos
@@ -148,10 +155,11 @@ jobs:
           # The tests keep their run records here so that the upload step finds them.
           echo "NEWTON_CALIBRATION_TEST_WORKSPACE=$records" >> "$GITHUB_ENV"
           uv run --no-sync python scripts/ci/newton_runtime.py --expect-pinned --output "$records/runtime.json"
-      - name: XPBD box-friction calibration (CPU, float32)
-        run: uv run --no-sync -m newton_calibration.tests -k test_newton_box_friction --expect-skips ""
-      - name: Run the existing Featherstone hinge tests (CPU)
-        run: uv run --no-sync -m newton_calibration.tests -k test_featherstone_hinge --expect-skips ""
+      # "-k _newton." selects the files named test_*_newton.py. The actuator test requires CUDA.
+      - name: Newton tests of the examples (CPU)
+        run: uv run --no-sync -m newton_calibration.tests --start-directory examples -k _newton. --expect-skips "examples.actuator_calibration.tests.test_actuator_newton.*"
+      - name: Newton tests of the core (CPU)
+        run: uv run --no-sync -m newton_calibration.tests -k _newton. --expect-skips ""
       - name: Upload the runtime report and run records
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1

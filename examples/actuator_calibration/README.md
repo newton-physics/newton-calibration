@@ -170,13 +170,13 @@ python -m pip install -e ".[cma,newton,actuator]" "newton[sim,importers]"
 ```
 
 With these installed,
-[test_actuator_newton.py](../../newton_calibration/tests/test_actuator_newton.py) checks
+[test_actuator_newton.py](tests/test_actuator_newton.py) checks
 the installation on a CUDA device in under a minute. It runs a shortened version of this
 configuration through the whole lifecycle and checks that the result is accepted. It does
 not check the identified values:
 
 ```bash
-python -m newton_calibration.tests -k test_actuator_newton
+python -m newton_calibration.tests --start-directory examples -k test_actuator_newton
 ```
 
 ## 5. Run

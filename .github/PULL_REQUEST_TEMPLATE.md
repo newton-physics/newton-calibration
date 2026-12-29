@@ -19,6 +19,7 @@ SPDX-License-Identifier: CC-BY-4.0
      or manual steps. Example:
      ```
      uv run --extra cma --extra dev -m newton_calibration.tests -k test_relevant
+     uv run --extra cma --extra dev -m newton_calibration.tests --start-directory examples -k test_relevant
      ``` -->
 
 ## Bug fix

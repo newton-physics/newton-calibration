@@ -291,6 +291,15 @@ Tests and repository conventions
 
 - Write calibration tests as ``unittest.TestCase`` classes and run them with
   ``python -m newton_calibration.tests``.
+- Keep ``newton_calibration/tests/`` to tests of the core package. Put the
+  tests of an example in ``examples/<name>/tests/`` and the tests of the
+  repository scripts and of the skills in ``scripts/tests/``. Run them with
+  ``python -m newton_calibration.tests --start-directory examples`` and
+  ``--start-directory scripts/tests``. Give each ``tests`` folder and each
+  folder above it in ``examples/`` an ``__init__.py``; discovery does not
+  enter a folder without one.
+- Name a test file that needs Newton ``test_*_newton.py``. The ``newton`` CI
+  job selects these files by name, and the ``cpu`` job accepts their skips.
 - Give every test function or method a triple-double-quoted docstring. Begin
   with a concise, imperative summary of the behavior being verified. Add a
   Google-style body after a blank line only when the test needs more context.
